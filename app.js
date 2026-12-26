@@ -102,11 +102,15 @@ function has(slot) { return S.items.some(function (i) { return i.slot === slot &
 var MINE = 'dress-me-up-events', STYLES = [['casual', 'Relaxed: jeans, T-shirt, sneakers'], ['party', 'Smart casual: nice shirt, neat pants'], ['church', 'Dressy: dress shirt, maybe a jacket'], ['gala', 'Formal: suit']];
 function mine() { try { var l = JSON.parse(kept(MINE) || '[]'); return Array.isArray(l) ? l.filter(function (e) { return e && e.name && e.base; }) : []; } catch (e) { return []; } }
 function events() { return S.events.concat(mine()); }
+function aiSay() { return stylist() ? 'On. Reads your details and coloring, about 2 to 3 cents each time.' : 'Off. Picks are free, from the built-in style rules.'; }
 function eventSheet() {
   open_(head('Add your own event') + '<label for="v_name">What is it?</label><input id="v_name" maxlength="30" placeholder="Bowling" autocomplete="off"><label for="v_base">How do people dress there?</label><select id="v_base">' +
     STYLES.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</select><button class="btn" style="margin-top:20px" data-do="addevent">Add event</button>');
   $('v_name').focus();
 }
+/* Off: outfits come from the built-in style rules and cost nothing. On: Google AI picks, for a few cents. Kept on this device. */
+var STYLIST = 'dress-me-up-stylist';
+function stylist() { return S.settings.hasKey && kept(STYLIST) === 'on'; }
 function vDress() {
   var h = '<h1>Where are you going?</h1>';
   if (!has('top') || !has('bottom')) {
@@ -116,6 +120,7 @@ function vDress() {
     (mine().some(function (e) { return e.id === D.event; }) ? '<button class="link" data-do="dropevent">Remove this event</button>' : '') +
     '<div class="row"><div><label for="d1">Date</label><input type="date" id="d1" value="' + D.date + '"></div>' +
     '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoors" value="' + esc(D.details) + '"></div></div>' +
+    (S.settings.hasKey ? '<label class="check pick"><input type="checkbox" role="switch" id="ai"' + (stylist() ? ' checked' : '') + '><span><b>AI stylist</b><span class="soft" id="aisay">' + aiSay() + '</span></span></label>' : '') +
     '<button class="btn" style="margin:18px 0 24px" data-do="go"' + (D.busy ? ' disabled' : '') + '>' + (D.busy ? 'Going through your closet' : 'Dress me') + '</button></section><div id="res">' + vRes() + '</div></div>';
   return h;
 }
@@ -195,7 +200,7 @@ function vMe() {
     '<div class="panel"><h2>No repeats</h2><label for="mon">Rest an outfit for</label><select id="mon">' + [3, 4, 5, 6, 9, 12].map(function (n) { return '<option value="' + n + '"' + (s.months === n ? ' selected' : '') + '>' + n + ' months</option>'; }).join('') + '</select>' +
     '<label class="check"><input type="checkbox" id="strict"' + (s.strict ? ' checked' : '') + '><span>Also rest every shirt, sweater and jacket on its own. Needs a big closet.</span></label></div>' +
     '<div class="panel"><h2>Weather</h2><label for="city" style="margin-top:0">Your city</label><input id="city" placeholder="Fairfax, Virginia" value="' + esc(s.city) + '"><button class="btn small" style="margin-top:10px" data-do="savecity">Save city</button></div>' +
-    '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos, picks outfits and shows them on you.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
+    '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos and shows outfits on you. Outfit picks are free unless you turn on AI stylist under Dress me.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
     '<p class="soft">With a key, your clothing photos and your own photo are sent to Google AI. Turn on billing for the key first: on the free plan Google may use what you send and people may review it.</p>' +
     (s.hasKey ? '<button class="btn quiet small" data-do="nokey">Remove the key</button>' : '<label for="key">Google AI key</label><input id="key" type="password" autocomplete="off"><button class="btn small" style="margin-top:10px" data-do="savekey">Check and save key</button>') + '</div>' +
     '<div class="panel"><h2>Devices</h2>' + (installer ? '<button class="btn" style="margin-bottom:14px" data-do="install">Install the app</button>' : '') +
@@ -508,7 +513,7 @@ function ask(fresh) {
   D.busy = true; draw();
   var date = D.date;
   var req = { event: e.base || e.id, date: date, details: e.base ? 'The event is ' + e.name + '. ' + D.details : D.details, shown: D.shown.slice() };
-  forecast(date).then(function (w) { req.weather = w; req.ask = true; return run('suggest', req); }).then(function (r) {
+  forecast(date).then(function (w) { req.weather = w; req.ask = stylist(); return run('suggest', req); }).then(function (r) {
     if (!r.ask) return r;
     req.ask = false; req.order = r.ask.order;
     return askAI(r.ask.system + '\n\n' + r.ask.text, r.ask.schema).then(function (a) { req.ai = a; }, function (x) { req.aiError = msg(x); }).then(function () { return run('suggest', req); });
@@ -618,6 +623,7 @@ document.addEventListener('change', function (ev) {
   var t = ev.target;
   if (t.id === 'files') { addFiles(t.files); t.value = ''; }
   if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
+  if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
   if (t.id === 'strict') save({ strict: t.checked }, t.checked ? 'Shirts and jackets rest too' : 'Only full outfits rest');
   if (t.id === 'e_type' && S.types[t.value]) { $('e_dress').value = S.types[t.value].dress; $('e_warm').value = S.types[t.value].warm; }
   if (t.id === 'mefile' && t.files[0]) {
