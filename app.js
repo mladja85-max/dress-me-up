@@ -411,7 +411,6 @@ function camera() {
     shot = { st: null, el: el, v: el.querySelector('video'), n: 0, hold: null, awake: null, wait: false, lenses: [], zoom: null };
     show(st);
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (shot) shot.awake = w; else w.release(); }, function () {});
-    el.querySelector('.shutter').focus();
     /* the back lenses, once the camera is allowed. The widest one is only named on some phones, so the button goes through all of them. */
     return navigator.mediaDevices.enumerateDevices().then(function (d) {
       if (!shot || shot.el !== el) return;
@@ -424,6 +423,7 @@ function camera() {
 }
 /* puts a lens on screen, zoomed out as far as it goes */
 function show(st) {
+  var b = shot.el.querySelector('.shutter'); b.disabled = true; shot.v.onloadeddata = function () { b.disabled = false; b.focus({ preventScroll: true }); };
   shot.st = st; shot.v.srcObject = st; shot.v.play().catch(function () {});
   var t = st.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities().zoom : null;
   /* phones count zoom as 1, 2, 3; many webcams as 100, 200, 300 */
@@ -444,7 +444,7 @@ function lensButton() {
   b.hidden = shot.lenses.length < 2; b.textContent = 'Lens ' + (n < 0 ? 1 : n + 1) + ' of ' + shot.lenses.length; b.setAttribute('aria-label', 'Change lens, now ' + b.textContent);
 }
 function useLens(id) {
-  var c = shot, old = lensNow(); if (c.wait) return; c.wait = true;
+  var c = shot, old = lensNow(); if (c.wait) return; c.wait = true; c.el.querySelector('.shutter').disabled = true;
   c.st.getTracks().forEach(function (t) { t.stop(); }); /* phones allow one lens at a time */
   return openLens(id).then(function (st) { return [st, true]; }, function () { return openLens(old).then(function (st) { return [st, false]; }); }).then(function (r) {
     if (shot !== c) return r[0].getTracks().forEach(function (t) { t.stop(); });
