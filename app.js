@@ -308,11 +308,33 @@ function wardrobe(i, id, only) {
 }
 /* The new piece takes the place of its own kind. A sweater can give way to a coat, but a look always keeps a shirt and pants. */
 function swapped(ids, oldId, newId) {
-  var l = ids.map(item).filter(Boolean), old = item(oldId), n = newId && item(newId);
-  l = l.filter(function (x) { return n ? x.slot !== n.slot && (x.id !== oldId || x.slot === 'top' || x.slot === 'bottom') : x.id !== oldId; });
+  var l = ids.map(item).filter(Boolean), n = newId && item(newId), kind = function (x) { return x.slot === 'extra' ? section(x) : x.slot; };
+  l = l.filter(function (x) { return n ? kind(x) !== kind(n) && (x.id !== oldId || x.slot === 'top' || x.slot === 'bottom') : x.id !== oldId; });
   if (n) l.push(n);
   var order = ['hat', 'coat', 'layer', 'top', 'tie', 'belt', 'bottom', 'socks', 'shoes', 'extra'];
   return l.sort(function (a, b) { return order.indexOf(a.slot) - order.indexOf(b.slot); }).map(function (x) { return x.id; });
+}
+
+/* Every look gets a watch from the closet: as dressy as the outfit, its color matched to the shoes and belt, and a different one for each look while there are enough. */
+function leather(c) { return ['brown', 'tan', 'beige', 'burgundy'].indexOf(c) >= 0 ? 'brown' : c === 'black' || c === 'charcoal' ? 'black' : ''; }
+function addWatches(looks) {
+  var all = S.items.filter(function (x) { return x.status === 'ready' && section(x) === 'watch'; }), used = {}, last = {};
+  S.wears.forEach(function (w) { w.pieces.forEach(function (p) { if (!last[p.id] || last[p.id] < w.date) last[p.id] = w.date; }); });
+  looks.forEach(function (o) { o.ids.forEach(function (id) { var x = item(id); if (x && section(x) === 'watch') used[id] = 1; }); });
+  looks.forEach(function (o) {
+    var by = {}, best = null, top = -1e9; o.ids.map(item).filter(Boolean).forEach(function (x) { by[section(x) === 'watch' ? 'watch' : x.slot] = x; });
+    if (by.watch || !by.top || !by.bottom) return;
+    var dressy = (Math.max(by.top.dress, by.layer ? by.layer.dress : 0) + by.bottom.dress) / 2, shoe = by.shoes || by.belt, tone = shoe ? leather(shoe.color) : '';
+    all.forEach(function (x) {
+      var mine = leather(x.color), gym = /smart ?watch|digital|sport|rubber|silicone|g-?shock|fitness|apple watch|garmin|fitbit/i.test(x.name);
+      var v = Math.random() - Math.abs(x.dress - dressy) * 1.5 - (used[x.id] || 0) * 3;
+      if (mine && tone) v += mine === tone ? 2 : -2.5; /* brown strap with brown shoes, black with black; metal goes with both */
+      if (gym) v += dressy >= 3.5 ? -5 : dressy < 2.5 ? 1.5 : 0;
+      if (last[x.id]) v -= .4;
+      if (v > top) { top = v; best = x; }
+    });
+    if (best) { o.ids.push(best.id); used[best.id] = (used[best.id] || 0) + 1; }
+  });
 }
 
 /* ---------- weather (Open-Meteo gets only your city) ---------- */
@@ -390,17 +412,18 @@ function shirtRule(l) {
 }
 /* A picture of you in these pieces. One already made is shown again for free. */
 function makeLook(ids, again) {
-  var key = ids.slice().sort().join('+'), list = ids.map(item).filter(function (o) { return o && o.slot !== 'extra'; });
+  var key = ids.slice().sort().join('+'), list = ids.map(item).filter(function (o) { return o && (o.slot !== 'extra' || section(o) === 'watch'); });
   return (again ? Promise.resolve({}) : run('getPhotos', ['look:' + key])).then(function (r) {
     if (r['look:' + key]) return r['look:' + key];
     return run('getPhotos', ['me'].concat(list.map(function (o) { return o.id; }))).then(function (ph) {
       if (!ph.me) throw new Error('Add your photo under Me first.');
       var input = [txt('Photo of the man to dress:'), img(ph.me)];
-      list.forEach(function (o, i) { if (ph[o.id]) input.push(txt('Clothing ' + (i + 1) + ', ' + o.type + ' (' + o.name + '):'), img(ph[o.id])); });
+      list.forEach(function (o, i) { if (ph[o.id]) input.push(txt('Piece ' + (i + 1) + ', ' + (o.slot === 'extra' ? 'Watch' : o.type) + ' (' + o.name + '):'), img(ph[o.id])); });
       input.push(txt('Make one realistic full-length photo of this same man, standing and facing the camera, fully dressed in exactly these ' + list.length + ' pieces instead of what he wears now. ' +
         'Keep his face, hair, beard, skin tone, age, height and body shape exactly as they are: do not slim, retouch or flatter him. Copy each piece faithfully: its color, pattern, fabric, buttons and logos. Normal, natural fit. ' +
         (list.some(function (o) { return o.slot === 'coat' || o.slot === 'layer'; }) ? 'Wear jackets and coats open so the shirt shows. ' : '') +
         shirtRule(list) +
+        (list.some(function (o) { return o.slot === 'extra'; }) ? 'He wears the watch on his left wrist, at its real, small size. A long sleeve may cover part of it. ' : '') +
         'If no shoes are listed, use plain dark shoes. Add no other clothing or accessories. Plain light gray studio background, soft daylight, head to shoes in the frame.'));
       return google_({ model: IMAGE_MODEL, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '1K' } });
     }).then(function (j) {
@@ -725,7 +748,7 @@ function ask(fresh) {
     req.ask = false; req.order = r.ask.order;
     return askAI(r.ask.system + '\n\n' + r.ask.text, r.ask.schema).then(function (a) { req.ai = a; }, function (x) { req.aiError = msg(x); }).then(function () { return run('suggest', req); });
   }).then(function (r) {
-    D.busy = false; D.res = r; D.rdate = date; D.rname = e.name; D.rdetails = D.details; r.outfits.forEach(function (o) { D.shown.push(o.key); });
+    D.busy = false; addWatches(r.outfits); D.res = r; D.rdate = date; D.rname = e.name; D.rdetails = D.details; r.outfits.forEach(function (o) { D.shown.push(o.key); });
     if (tab === 'dress') { draw(); $('res').scrollIntoView({ block: 'start' }); }
   }, function (x) { D.busy = false; if (tab === 'dress') draw(); toast(msg(x)); });
 }
