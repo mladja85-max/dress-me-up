@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#3d35f0">
+<title>Dress Me Up</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:28px 20px;background:#3d35f0;color:#fff;font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:min(400px,100%)}
+img{width:92px;height:92px;border-radius:24px;display:block;margin-bottom:22px;box-shadow:0 0 0 2px rgba(255,255,255,.3)}
+h1{font-size:34px;letter-spacing:-.03em;line-height:1.1;margin:0 0 10px}p{margin:0 0 18px}
+label{display:block;font-weight:600;font-size:15px;margin-bottom:6px}
+input{width:100%;min-height:54px;padding:12px 16px;border:0;border-radius:16px;font:inherit;font-size:16px;background:#fff;color:#16171d}
+button{width:100%;min-height:56px;border:0;border-radius:18px;font:inherit;font-weight:650;margin-top:12px;background:#fff;color:#2f28c4;cursor:pointer}
+button.quiet{background:rgba(0,0,0,.24);color:#fff}
+:focus-visible{outline:3px solid #ffc93c;outline-offset:3px}
+#err{color:#ffe08a;font-weight:600;margin:10px 0 0}
+</style>
+</head>
+<body>
+<main>
+<img src="icon-192.png" alt="">
+<h1>Dress Me Up</h1>
+<p id="say"></p>
+<form id="f" hidden><label for="u">Your private app link</label><input id="u" type="url" autocomplete="off" placeholder="Ends in /exec"><p id="err" role="alert" hidden></p><button>Save link</button></form>
+<button id="install" hidden>Install the app</button>
+<button id="open" class="quiet" hidden>Open Dress Me Up</button>
+<button id="change" class="quiet" hidden>Change the link</button>
+</main>
+<script>
+/* This page holds nothing about you. The link is kept only on this device, and only the owner's Google login can open it. */
+var $ = function (i) { return document.getElementById(i); }, KEY = 'dress-me-up-link', ask = null, timer = 0;
+var inApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function get() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+function good(u) { return /^https:\/\/script\.google\.com\/macros\/(u\/\d+\/)?s\/[\w-]+\/exec$/.test(u); }
+function go() { location.href = get(); }
+function show(edit) {
+  clearTimeout(timer);
+  var has = good(get()) && !edit;
+  $('f').hidden = has; $('open').hidden = !has; $('change').hidden = !has;
+  $('install').hidden = inApp || !ask || !has;
+  $('say').textContent = !has ? 'Paste the link of your app once. It stays on this device.' : inApp ? 'Opening your closet.' : ask ? 'Your link is saved. Install the app, then open it from your home screen.' : 'Your link is saved. To install, open the browser menu and choose Add to Home screen or Install.';
+  if (has && inApp) timer = setTimeout(go, 700);
+}
+$('f').onsubmit = function (e) {
+  e.preventDefault(); var u = $('u').value.trim().split(/[?#]/)[0];
+  if (!good(u)) { $('err').textContent = 'That is not the app link. In Apps Script, open Deploy, Manage deployments, and copy the web app URL ending in /exec.'; $('err').hidden = false; return; }
+  try { localStorage.setItem(KEY, u); } catch (x) { $('err').textContent = 'This browser is blocking saved data, so the link cannot be kept.'; $('err').hidden = false; return; }
+  $('err').hidden = true; show();
+};
+$('open').onclick = go;
+$('change').onclick = function () { $('u').value = get(); show(true); };
+$('install').onclick = function () { ask.prompt(); ask.userChoice.then(function () { ask = null; show(); }); };
+addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); ask = e; if ($('f').hidden) show(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+show();
+</script>
+</body>
+</html>
