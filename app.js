@@ -23,6 +23,25 @@ function readDevice(t) {
 }
 function deviceLink() { return location.origin + location.pathname + '#c=' + btoa(link + '|' + code).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 
+/* ---------- invitations: only the owner of the Google closet can let someone in ---------- */
+var PASS = 'dress-me-up-pass', SELF = 'dress-me-up-device', invited = '';
+function b64u(t) { return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function inviteLink(t) { return appLink() + '#i=' + b64u(link + '|' + t); }
+function readInvite(t) {
+  var m = /#i=([\w-]+)/.exec(t); if (!m) return null;
+  try { var a = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).split('|'); return goodLink(a[0]) && /^[0-9a-f-]{13}\.[0-9a-f]{32}$/.test(a[1]) ? a : null; } catch (e) { return null; }
+}
+/* asks the owner's script to use up the invitation. Nothing else is sent. */
+function redeem() {
+  if (kept(PASS)) return Promise.resolve();
+  var a = readInvite(invited), d = kept(SELF); if (!a) return Promise.reject(new Error('You need an invitation to start.'));
+  if (!d) { d = newId(); keep(SELF, d); }
+  return fetch(a[0], { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: 'redeem', args: [a[1], d] }) }).then(function (r) { return r.json(); })
+    .catch(function () { throw new Error('The invitation could not be checked. Check your internet and try again.'); }).then(function (j) {
+      if (j.v === true) { invited = ''; keep(PASS, '1'); return; }
+      throw new Error(j.e === 'USED' ? 'This invitation was already used on another device. Ask for a new one.' : j.e === 'NOINVITE' ? 'This invitation is no longer good. Ask for a new one.' : 'Invitations are not switched on yet. Ask the person who invited you.');
+    });
+}
 function send(fn, args, tries) {
   return fetch(link, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: code, fn: fn, args: args }) }).then(function (r) { return r.text(); }).then(function (t) {
     try { return JSON.parse(t); } catch (e) { throw new Error('PAGE'); }
@@ -351,7 +370,7 @@ function vMe() {
       '<button class="btn small" data-do="backup">Save a backup</button><label class="btn quiet small filebtn" style="margin-top:10px">Open a backup<input type="file" id="restore" aria-label="Choose a backup file"></label><button class="link" data-do="wipe">Delete everything</button>'
       : '<p>To use the app on another phone or PC, copy your device link and open it there.</p><p class="soft">The link holds your secret code. Send it only to yourself.</p>' +
       '<button class="btn quiet small" data-do="share">Copy device link</button><button class="link" data-do="leave">Disconnect this device</button>') + '</div>' +
-    '<div class="panel"><h2>Share the app</h2><p>Friends start with their own empty closet, saved on their own phone. Nothing of yours is in this link.</p><button class="btn quiet small" data-do="invite">Send the app to a friend</button></div></div>';
+    (here ? '' : '<div class="panel"><h2>Share the app</h2><p>Only you can invite people. Each invitation works once, on one phone or computer. They start with their own empty closet.</p><button class="btn quiet small" data-do="invites">Invite a friend</button></div>') + '</div>';
 }
 
 /* ---------- sheets ---------- */
@@ -880,6 +899,23 @@ function save(d, ok) { return run('saveSettings', d).then(function (s) { S.setti
 function sure(b, t) { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = t; return false; }
 
 var ready_ = null, readyN = 0, opened = null;
+var fresh_ = null;
+function copy(t) { return navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject(); }
+function inviteSay(t) { var e = $('i_err'); if (e) { e.textContent = t; e.hidden = false; } else toast(t); }
+function inviteErr(e) { return /Unknown request/.test(e.message) ? 'Your Google script does not know invitations yet. Put the new Code.gs in first.' : msg(e); }
+function inviteSheet() {
+  var f = fresh_, phone = navigator.share && PLACE !== 'computer';
+  open_(head('Invite a friend') + (f ? '<div class="note"><b>Invitation for ' + esc(f.name) + '</b><br>Send it only to them. It works once, within 7 days.' +
+      (phone ? '<button class="btn small" style="margin-top:12px" data-do="sendinvite">Send it</button>' : '') + '<button class="btn small' + (phone ? ' quiet' : '') + '" style="margin-top:10px" data-do="copyinvite">Copy the link</button></div>' : '') +
+    '<label for="i_name">Who is it for?</label><input id="i_name" maxlength="40" autocomplete="off" placeholder="Name"><button class="btn' + (f ? ' quiet' : '') + ' small" style="margin-top:12px" data-do="makeinvite">Make an invitation</button><p class="note bad" id="i_err" style="margin-top:12px" hidden></p>' +
+    '<div id="i_list"><p class="soft" style="margin-top:20px">Looking up your invitations</p></div>');
+  run('invites').then(function (l) {
+    if (!$('i_list')) return;
+    $('i_list').innerHTML = l.length ? '<h3 style="margin:26px 0 4px">Your invitations</h3>' + l.map(function (x) {
+      return '<div class="inv"><div><b>' + esc(x.name) + '</b><span class="soft">' + (x.used ? 'Started ' + esc(nice(ymd(new Date(x.used)))) : x.old ? 'Too old, never used' : 'Waiting, sent ' + esc(nice(ymd(new Date(x.made))))) + '</span></div>' + '<button class="link" data-do="dropinvite" data-v="' + x.id + '">' + (x.used ? 'Remove from list' : 'Cancel') + '</button></div>';
+    }).join('') : '';
+  }, function (e) { if ($('i_list')) { $('i_list').innerHTML = ''; inviteSay(inviteErr(e)); } });
+}
 function backedUp() { keep(SAVED, today() + '|' + readyN); draw(); toast('Backup saved. Keep a copy somewhere else, like your email or a cloud drive'); }
 
 var ACT = {
@@ -900,15 +936,21 @@ var ACT = {
       open_(head('Link for your other device') + '<label for="dl">Copy this</label><textarea id="dl" rows="6" readonly>' + esc(u) + '</textarea>');
     });
   },
-  here_: function () {
-    keepSafe(); closetDb().then(function () { here = true; if (!keep(HOME, 'device')) toast('This browser may forget your closet. Use a normal window, not a private one'); start(); }, function (e) { toast(msg(e)); });
+  here_: function (b) {
+    b.disabled = true;
+    keepSafe(); closetDb().then(redeem).then(function () { if (location.hash) history.replaceState(null, '', location.pathname); here = true; if (!keep(HOME, 'device')) toast('This browser may forget your closet. Use a normal window, not a private one'); start(); }, function (e) { b.disabled = false; toast(msg(e)); });
   },
   google: function () { connect(''); }, back_: function () { welcome(true); }, anyway: function () { welcome(true); },
-  invite: function () {
-    var u = appLink();
-    if (navigator.share && PLACE !== 'computer') return navigator.share({ title: 'Dress Me Up', text: 'An app that picks outfits from your own clothes.', url: u }).catch(function () {});
-    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('Link copied. Paste it in a message'); }, function () { open_(head('Link to the app') + '<textarea rows="3" readonly aria-label="Link to the app">' + esc(u) + '</textarea>'); });
+  invites: function () { inviteSheet(); },
+  makeinvite: function (b) {
+    var n = $('i_name').value.trim(); if (!n) return inviteSay('Type a name first, so you know who has it');
+    b.disabled = true; b.textContent = 'Making the invitation';
+    run('newInvite', n).then(function (t) { fresh_ = { name: n, url: inviteLink(t) }; inviteSheet(); }, function (e) { b.disabled = false; b.textContent = 'Make an invitation'; inviteSay(inviteErr(e)); });
   },
+  sendinvite: function () { navigator.share({ title: 'Dress Me Up', text: 'Your invitation to Dress Me Up. It works once, within 7 days.', url: fresh_.url }).catch(function () {}); },
+  copyinvite: function (b) { copy(fresh_ ? fresh_.url : invited).then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Copying is blocked here'; }); },
+  dropinvite: function (b) { if (!sure(b, 'Tap again')) return; b.disabled = true; run('dropInvite', b.dataset.v).then(function () { inviteSheet(); }, function (e) { inviteSay(msg(e)); }); },
+  useinvite: function () { var t = $('w_inv').value.trim(); if (!readInvite(t)) return toast('That is not an invitation. Copy the whole link you got'); invited = t; welcome(true); },
   backup: function (b) {
     if (up) return toast('Wait until the photos are added');
     b.disabled = true; b.textContent = 'Making the file'; var n = S.items.length;
@@ -922,7 +964,7 @@ var ACT = {
   savefile: function () { navigator.share({ files: [ready_] }).then(function () { shut(); backedUp(); }, function () {}); },
   putback: function (b) {
     b.disabled = true; b.textContent = 'Opening the backup'; var k = opened;
-    putBackup(k).then(function () { keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
+    (here ? Promise.resolve() : redeem()).then(function () { return putBackup(k); }).then(function () { if (location.hash) history.replaceState(null, '', location.pathname); keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
       function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
   },
   wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
@@ -1047,7 +1089,7 @@ document.addEventListener('change', function (ev) {
   }
 });
 
-$('dlg').addEventListener('close', function () { if (stale) { stale = false; refresh(); } });
+$('dlg').addEventListener('close', function () { fresh_ = null; if (stale) { stale = false; refresh(); } });
 function loadThumbs(from) {
   run('getThumbs', from).then(function (r) {
     for (var k in r.thumbs) thumbs[k] = r.thumbs[k];
@@ -1057,7 +1099,7 @@ function loadThumbs(from) {
 }
 function lock(why) {
   S = null; sel = null; shut(); $('nav').hidden = true; $('movebar').hidden = true; $('face').hidden = true;
-  if (why || link) connect(why); else welcome();
+  if (why || (link && !invited)) connect(why); else welcome();
 }
 function connect(why) {
   $('main').innerHTML = '<div class="lock"><h1>Connect this device</h1>' + (why ? '<div class="note bad">' + esc(why) + '</div>' : '') + '<div class="panel"><p class="soft">Only for a closet that is already set up with Google Apps Script.</p>' +
@@ -1067,15 +1109,17 @@ function connect(why) {
 }
 /* The first screen for someone new. On an iPhone the installed app and the browser each have their own storage, so there the app is installed first. */
 function welcome(go) {
-  var inside = /FBAN|FBAV|Instagram|Line\/|; wv\)/.test(UA), first = APPLE && !installed() && !go;
-  $('main').innerHTML = '<div class="lock" id="hello"><h1>Outfits from the clothes you own</h1><p class="lead">Photograph your clothes once. Say where you are going, and the app dresses you for the event and the weather, without repeating an outfit for three months.</p><div class="panel">' +
-    (inside ? '<div class="note"><b>Open this in ' + (APPLE ? 'Safari' : 'Chrome') + ' first.</b> You are inside another app, which may not keep your closet. Use its menu and choose to open in the browser.</div>' : '') +
-    (first ? '<h2>Install it first</h2><ol class="steps"><li>Tap the Share button in the browser.</li><li>Choose Add to Home Screen, then Add.</li><li>Open Dress Me Up from your Home Screen.</li></ol><button class="link" data-do="anyway">Use it in the browser instead</button>'
-      : '<button class="btn" data-do="here_">Start on this ' + PLACE + '</button>' + (installer ? '<button class="btn quiet" style="margin-top:10px" data-do="install">Install the app</button>' : '') +
-        '<p class="soft" style="margin:14px 0 0">Free, no account. Your clothes and photos are saved on this ' + PLACE + ' only.</p>') + '</div>' +
-    (first ? '' : '<label class="link filelink">Open a backup file<input type="file" id="restore" aria-label="Choose a backup file"></label>') + '<button class="link" data-do="google">Connect to my Google closet</button></div>';
+  var inside = /FBAN|FBAV|Instagram|Line\/|; wv\)/.test(UA), pass = !!kept(PASS), ok = pass || !!readInvite(invited), first = APPLE && !installed() && !go && ok;
+  var note = inside ? '<div class="note"><b>Open this in ' + (APPLE ? 'Safari' : 'Chrome') + ' first.</b> You are inside another app, which may not keep your closet. Use its menu and choose to open in the browser.</div>' : '';
+  $('main').innerHTML = '<div class="lock" id="hello"><h1>Outfits from the clothes you own</h1><p class="lead">Photograph your clothes once. Say where you are going, and the app dresses you for the event and the weather, without repeating an outfit for months.</p><div class="panel">' + (ok ? note : '') +
+    (first ? '<h2>Install it first</h2><ol class="steps">' + (pass ? '' : '<li>Copy your invitation.<button class="btn quiet small" style="margin-top:8px" data-do="copyinvite">Copy my invitation</button></li>') + '<li>Tap the Share button in the browser.</li><li>Choose Add to Home Screen, then Add.</li><li>Open Dress Me Up from your Home Screen' + (pass ? '.' : ' and paste the invitation.') + '</li></ol><button class="link" data-do="anyway">Use it in the browser instead</button>'
+      : ok ? '<button class="btn" data-do="here_">Start on this ' + PLACE + '</button>' + (installer ? '<button class="btn quiet" style="margin-top:10px" data-do="install">Install the app</button>' : '') +
+        '<p class="soft" style="margin:14px 0 0">' + (pass ? '' : 'Your invitation works once, on one device. Start on the one you want to use. ') + 'Your clothes and photos are saved on this ' + PLACE + ' only.</p>'
+      : '<h2>By invitation only</h2><p>Open the invitation link you got, or paste it here. No invitation? Ask the person who told you about the app.</p><label for="w_inv">Invitation link</label><input id="w_inv" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn" style="margin-top:14px" data-do="useinvite">Continue</button>') + '</div>' +
+    (first || !ok ? '' : '<label class="link filelink">Open a backup file<input type="file" id="restore" aria-label="Choose a backup file"></label>') + '<button class="link" data-do="google">Connect to my Google closet</button></div>';
 }
 function start() {
+  if (here) keep(PASS, '1'); /* closets started before invitations existed stay open */
   if (!here && (!goodLink(link) || !goodCode(code))) return lock('');
   $('main').innerHTML = '<p class="busy">Opening your closet</p>';
   run('boot').then(function (r) { S = r; tab = S.items.length ? 'dress' : 'closet'; draw(); loadThumbs(2); resume(); }, function (e) {
@@ -1085,7 +1129,9 @@ function start() {
 }
 function adopt(a) { here = false; keep(HOME, ''); link = a[0]; code = a[1]; return keep(LINK, link) && keep(CODE, code); }
 function fromAddress() {
-  var a = readDevice(location.hash);
+  var a = readDevice(location.hash), v = readInvite(location.hash);
+  /* an invitation stays in the address until it is used, so "open in browser" from a chat app takes it along */
+  if (v && !here && !(link && code)) { invited = location.href; return; }
   if (location.hash) history.replaceState(null, '', location.pathname);
   if (a) adopt(a);
 }

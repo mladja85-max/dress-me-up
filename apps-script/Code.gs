@@ -68,7 +68,7 @@ var SHEETS = { 'Items': [0, ITEM_COLS], 'Worn': [1, WEAR_COLS], 'Not for me': [2
 
 /* The only things the app may ask for. */
 var ALLOWED = ['boot', 'saveSettings', 'getKey', 'addItem', 'saveItem', 'deleteItem', 'getThumbs', 'getPhotos', 'saveMe', 'saveLook', 'suggest',
-  'wearOutfit', 'removeWear', 'notForMe'];
+  'wearOutfit', 'removeWear', 'notForMe', 'newInvite', 'invites', 'dropInvite'];
 var UNLOCKED = false; /* true only while answering a request that had the right code */
 
 function doGet() { return ContentService.createTextOutput('Private.'); }
@@ -77,7 +77,8 @@ function doPost(e) {
   var out;
   try {
     var q = JSON.parse(e.postData.contents);
-    if (!codeOk_(q.code)) out = { e: 'CODE' };
+    if (q.fn === 'redeem') out = redeem_(q.args || []); /* the only thing answered without the code: "is this invitation good?" It gives out nothing. */
+    else if (!codeOk_(q.code)) out = { e: 'CODE' };
     else if (ALLOWED.indexOf(q.fn) < 0) out = { e: 'Unknown request.' };
     else {
       UNLOCKED = true;
@@ -108,6 +109,43 @@ function newCode() {
   var c = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
   props_().setProperty('CODE_HASH', hash_(c)); /* only a fingerprint is kept, so the code is shown just this once */
   Logger.log('Your secret code (copy it now, it is not shown again):\n\n' + c + '\n\nKeep it to yourself. Anyone with this code and your app link can open your closet.');
+}
+
+/* ---------- invitations ---------- */
+/* Friends need one to start the app on their own phone. Only you can make them. Each works on one device, and an unused one stops after a week.
+   An invitation opens nothing here: it only unlocks an empty closet on the friend's phone. Only a fingerprint of it is kept. */
+var INVITE = 'INVITE_', INVITE_DAYS = 7;
+function inviteList_() {
+  var p = props_().getProperties();
+  return Object.keys(p).filter(function (k) { return k.indexOf(INVITE) === 0; }).map(function (k) { var o = JSON.parse(p[k]); o.id = k.slice(INVITE.length); return o; });
+}
+function inviteOld_(o) { return !o.used && Date.now() - o.made > INVITE_DAYS * 864e5; }
+function newInvite(name) {
+  guard_();
+  return locked_(function () {
+    var l = inviteList_(); l.filter(inviteOld_).forEach(function (o) { props_().deleteProperty(INVITE + o.id); });
+    if (l.length > 300) throw new Error('There are too many invitations. Remove some first.');
+    var t = Utilities.getUuid().replace(/-/g, ''), id = Utilities.getUuid().slice(0, 13);
+    props_().setProperty(INVITE + id, JSON.stringify({ name: String(name || '').slice(0, 40), made: Date.now(), hash: hash_(t), used: 0, device: '' }));
+    return id + '.' + t;
+  });
+}
+function invites() {
+  guard_();
+  return inviteList_().sort(function (a, b) { return b.made - a.made; }).map(function (o) { return { id: o.id, name: o.name, made: o.made, used: o.used, old: inviteOld_(o) }; });
+}
+function dropInvite(id) { guard_(); if (!/^[0-9a-f-]{13}$/.test(id)) throw new Error('That invitation is not there.'); props_().deleteProperty(INVITE + id); return true; }
+/** a: [invitation, a random name for the device]. The same device may ask again, in case it never heard the first answer. */
+function redeem_(a) {
+  var t = String(a[0] || ''), d = String(a[1] || '');
+  if (!/^[0-9a-f-]{13}\.[0-9a-f]{32}$/.test(t) || !/^[0-9a-f]{13}$/.test(d)) return { e: 'NOINVITE' };
+  return locked_(function () {
+    var k = INVITE + t.slice(0, 13), s = props_().getProperty(k), o = s && JSON.parse(s);
+    if (!o || o.hash !== hash_(t.slice(14)) || inviteOld_(o)) return { e: 'NOINVITE' };
+    if (o.used) return o.device === d ? { v: true } : { e: 'USED' };
+    o.used = Date.now(); o.device = d; props_().setProperty(k, JSON.stringify(o));
+    return { v: true };
+  });
 }
 
 function isOwner_() {
