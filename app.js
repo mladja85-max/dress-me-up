@@ -158,7 +158,7 @@ function vLook(o, i) {
 var GROUPS = [['top', 'Tops'], ['layer', 'Jackets and hoodies'], ['bottom', 'Pants'], ['shoes', 'Shoes'], ['coat', 'Coats'], ['socks', 'Socks'], ['belt', 'Belts'], ['tie', 'Ties'], ['hat', 'Hats'], ['extra', 'Accessories']];
 function pieceTile(i) {
   return '<button class="pc' + (i.status === 'laundry' ? ' wash' : '') + '" data-do="edit" data-v="' + i.id + '" aria-label="' + esc(i.name) + '">' + tile(i.id) +
-    (i.status === 'laundry' ? '<b>In the wash</b>' : '') + '<span>' + esc(i.status === 'sort' ? 'Not sorted yet' : i.name) + '</span></button>';
+    (bad[i.id] ? '<b>Retake</b>' : i.status === 'laundry' ? '<b>In the wash</b>' : '') + '<span>' + esc(i.status === 'sort' ? 'Not sorted yet' : i.name) + '</span></button>';
 }
 function adders() {
   return '<button class="btn" data-do="camera">' + ic('cam') + 'Take photos</button><label class="btn quiet filebtn">' + ic('pics') + 'From gallery<input type="file" id="files" accept="image/*" multiple aria-label="Choose photos from your gallery"></label>';
@@ -170,12 +170,15 @@ function vCloset() {
   if (n) h += '<div class="row addmore">' + adders() + '</div>';
   else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. The app sorts them for you.</div><div class="two">' + adders() + '</div></div>';
   if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
+  var torn = S.items.filter(function (i) { return bad[i.id]; });
+  if (!up && torn.length) h += '<div class="note"><b>' + torn.length + (torn.length === 1 ? ' photo' : ' photos') + ' did not save completely.</b> The app repairs what it can. The rest need a new photo.<button class="btn small" style="margin-top:12px" data-do="heal">Repair photos</button></div>';
   if (!up && !k) h += '<div class="note">Sorting is done by AI, and it is not on yet. You can add photos now. They will sort themselves as soon as you turn it on.<button class="btn small" style="margin-top:12px" data-tab="me">Turn on sorting</button></div>';
   if (!n) return h;
   if (!up && k && wait.length) h += '<button class="btn quiet" style="margin-bottom:18px" data-do="sortall">Sort ' + wait.length + (wait.length === 1 ? ' photo' : ' photos') + '</button>';
   var secs = GROUPS.map(function (g) { return [g[0], g[1], S.items.filter(function (i) { return i.slot === g[0]; }).reverse()]; }).filter(function (g) { return g[2].length; });
   if (!secs.some(function (g) { return g[0] === filter; })) filter = 'all';
   if (secs.length > 1) h += '<div class="chips"><button data-do="filter" data-v="all" aria-pressed="' + (filter === 'all') + '">All</button>' + secs.map(function (g) { return '<button data-do="filter" data-v="' + g[0] + '" aria-pressed="' + (filter === g[0]) + '">' + g[1] + ' ' + g[2].length + '</button>'; }).join('') + '</div>';
+  if (torn.length && filter === 'all') secs.unshift(['', 'Incomplete photos', torn]);
   if (wait.length && filter === 'all') secs.unshift(['', 'Waiting to be sorted', wait.slice().reverse()]);
   return h + secs.filter(function (g) { return filter === 'all' || g[0] === filter; }).map(function (g) { return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(pieceTile).join('') + '</div></section>'; }).join('');
 }
@@ -212,6 +215,8 @@ function vMe() {
 function editSheet(id) {
   var i = item(id), last = S.wears.filter(function (w) { return w.date <= today() && w.pieces.some(function (p) { return p.id === id; }); }).map(function (w) { return w.date; }).sort().pop();
   open_(head(i.name) + '<img class="photo" id="bigpic" alt="' + esc(i.name) + '" src="' + src(id) + '"><p class="soft" style="margin-top:8px">' + (last ? 'Last worn ' + esc(nice(last)) + '.' : 'Not worn yet.') + '</p>' +
+    '<label class="btn small filebtn' + (bad[id] ? '' : ' quiet') + '" style="margin-bottom:10px">Replace photo<input type="file" id="newphoto" data-v="' + id + '" accept="image/*"></label>' +
+    (bad[id] ? '<button class="link" data-do="fine" data-v="' + id + '">This photo is fine</button>' : '') +
     (i.status === 'sort' ? '' : '<button class="btn quiet small" data-do="wash" data-v="' + id + '">' + (i.status === 'laundry' ? 'Back from the wash' : 'Put in the wash') + '</button>') +
     '<label for="e_type">What is it?</label><select id="e_type">' + opts(Object.keys(S.types), i.type, i.type ? undefined : 'Choose') + '</select>' +
     '<label for="e_name">Name</label><input id="e_name" maxlength="80" value="' + esc(i.name) + '">' +
@@ -310,28 +315,89 @@ function makeLook(ids, again) {
     }).then(function (j) {
       var p = blocks(j, 'image').pop();
       if (!p || !p.data) throw new Error('Google AI did not make a picture this time. Try again, or use a clearer full-length photo of yourself.');
-      return load('data:' + (p.mime_type || 'image/png') + ';base64,' + p.data).then(function (im) { return fit(im, 1100).d; });
+      return load('data:' + (p.mime_type || 'image/png') + ';base64,' + p.data).then(function (im) { return paint(im, 1100).then(function (c) { return fit(c, 1100).d; }); });
     }).then(function (d) { run('saveLook', key, d).catch(function () {}); return d; });
   });
 }
 
 /* ---------- photos ---------- */
 function load(u) { return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = function () { no(new Error('One file was not a photo this phone can open.')); }; im.src = u; }); }
-function at(im, max, q) {
-  var k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
-  var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
-  return { c: c, d: c.toDataURL('image/jpeg', q).split(',')[1] };
+/* Draws a photo and checks that all of it arrived. Phones sometimes hand over a big photo before it is fully opened: the missing part stays see-through. */
+function whole(x, w, h) {
+  var d = x.getImageData(0, 0, w, h).data;
+  for (var r = 0; r < 24; r++) for (var c = 0; c < 12; c++) if (d[(Math.floor((r + .5) / 24 * h) * w + Math.floor((c + .5) / 12 * w)) * 4 + 3] < 250) return false;
+  return true;
+}
+function paint(im, max, file) {
+  var iw = im.naturalWidth, ih = im.naturalHeight, k = Math.min(1, max / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k)), tries = 0;
+  var clear = file && /png|webp|gif|svg|avif/i.test(file.type || ''); /* these may be see-through on purpose */
+  function put(from) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(from, 0, 0, w, h);
+    if (!clear && !whole(x, w, h)) return null;
+    x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); return c;
+  }
+  function go() {
+    return (im.decode ? im.decode().catch(function () {}) : Promise.resolve()).then(function () {
+      var c = put(im); if (c) return c;
+      /* a second way of opening it, then wait and try again */
+      return (file && window.createImageBitmap ? createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (b) { var c = put(b); b.close(); return c; }, function () { return null; }) : Promise.resolve(null)).then(function (c) {
+        if (c) return c;
+        if (++tries > 4) throw new Error('A photo did not open completely.');
+        return new Promise(function (ok) { setTimeout(ok, 500 * tries); }).then(go);
+      });
+    });
+  }
+  return go();
+}
+function jpeg(c, max, q) {
+  var k = Math.min(1, max / Math.max(c.width, c.height)), o = c;
+  if (k < 1) { o = document.createElement('canvas'); o.width = Math.max(1, Math.round(c.width * k)); o.height = Math.max(1, Math.round(c.height * k)); var x = o.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, o.width, o.height); }
+  return { c: o, d: o.toDataURL('image/jpeg', q).split(',')[1] };
 }
 /* shrinks until it fits the 8 cells a photo gets */
-function fit(im, max) { var q = .82, r = at(im, max, q); while (r.d.length > 350000) { max = max * .85; q = Math.max(.6, q - .05); r = at(im, max, q); } return r; }
+function fit(c, max) { var q = .82, r = jpeg(c, max, q); while (r.d.length > 350000) { max = max * .85; q = Math.max(.6, q - .05); r = jpeg(c, max, q); } return r; }
+var opening = Promise.resolve(); /* big photos are opened one at a time, so the phone does not run out of memory */
 function shrink(file) {
   var u = URL.createObjectURL(file);
-  return load(u).then(function (im) {
-    var t = at(im, 300, .72); if (t.d.length > 45000) t.d = at(im, 240, .5).d;
-    var r = { photo: fit(im, 1000).d, thumb: t.d, color: mainColor(t.c), today: today() };
-    URL.revokeObjectURL(u); return r;
-  }, function (e) { URL.revokeObjectURL(u); throw e; });
+  var job = opening.then(function () { return load(u).catch(function (e) { e.dead = true; throw e; }); }).then(function (im) { return paint(im, 1000, file); }).then(function (c) {
+    var t = jpeg(c, 300, .72); if (t.d.length > 45000) t.d = jpeg(c, 240, .5).d;
+    return { photo: fit(c, 1000).d, thumb: t.d, color: mainColor(t.c), today: today() };
+  });
+  opening = job.catch(function () {}).then(function () { URL.revokeObjectURL(u); });
+  return job;
+}
+
+/* ---------- finding and fixing photos that were saved only partly ---------- */
+var FINE = 'dress-me-up-fine', bad = {}, seen = {};
+/* true when the photo ends in a pure white band from edge to edge */
+function cut(b64) {
+  return load('data:image/jpeg;base64,' + b64).then(function (im) { return paint(im, 100); }).then(function (c) {
+    var w = c.width, h = c.height, d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, n = 0;
+    for (var y = h - 1; y >= 0; y--, n++) for (var x = 0; x < w; x++) { var i = (y * w + x) * 4; if (d[i] < 252 || d[i + 1] < 252 || d[i + 2] < 252) return n / h > .12; }
+    return true;
+  }, function () { return false; });
+}
+function inspect() {
+  var fine = kept(FINE).split(','), l = S.items.filter(function (i) { return thumbs[i.id] && !seen[i.id] && fine.indexOf(i.id) < 0; }), found = 0;
+  (function next() {
+    var i = l.shift(); if (!i) { if (found) refresh(); return; }
+    seen[i.id] = 1; cut(thumbs[i.id]).then(function (c) { if (c) { bad[i.id] = 1; found++; } next(); });
+  })();
+}
+function swapIn(id, f, retag) {
+  var o = item(id); if (!o) return null;
+  return { id: id, f: f, again: false, old: { retag: retag, set: o.set, wash: o.status === 'laundry', tags: { type: o.type, name: o.name, color: o.color, color2: o.color2, pattern: o.pattern, dress: o.dress, warm: o.warm } } };
+}
+function heal() {
+  if (up) return toast('Wait until the photos are added');
+  var l = S.items.filter(function (i) { return bad[i.id]; }), good = [], left = 0;
+  work(l, 'Checking', function (i) {
+    return run('getPhotos', [i.id]).then(function (r) { return r[i.id] ? cut(r[i.id]).then(function (c) { if (c) left++; else good.push(swapIn(i.id, new Blob([Uint8Array.from(atob(r[i.id]), function (ch) { return ch.charCodeAt(0); })], { type: 'image/jpeg' }), false)); }) : void left++; }).catch(function () { left++; });
+  }).then(function () {
+    enqueue(good.filter(Boolean), true);
+    toast((good.length ? 'Fixing ' + good.length + '. ' : '') + (left ? left + (left === 1 ? ' needs' : ' need') + ' a new photo. Tap ' + (left === 1 ? 'it' : 'each one') + ' to replace it' : ''));
+  });
 }
 var RGB = { black: [25, 25, 27], charcoal: [62, 64, 69], gray: [140, 142, 146], white: [240, 240, 238], cream: [238, 228, 202], beige: [214, 196, 165], tan: [190, 150, 104], brown: [98, 64, 42], navy: [32, 42, 78], blue: [44, 92, 178], 'light blue': [158, 194, 226],
   teal: [30, 125, 125], green: [44, 122, 66], olive: [104, 106, 62], yellow: [236, 200, 60], orange: [226, 122, 40], red: [194, 38, 40], burgundy: [108, 28, 44], pink: [232, 160, 178], purple: [104, 62, 140] };
@@ -379,7 +445,7 @@ function enqueue(list, save) {
   if (!list.length) return;
   if (!up) { up = { total: 0, done: 0, verb: 'Adding' }; tally = { ok: 0, warn: '' }; }
   up.total += list.length;
-  list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false }); }); line.push(x); });
+  list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false, old: x.old }); }); line.push(x); });
   refresh(); pump();
 }
 function refresh() { if (S && tab === 'closet' && !$('dlg').open && !shot) draw(); }
@@ -392,14 +458,19 @@ function pump() {
   }
 }
 function upload(x) {
-  return shrink(x.f).catch(function (e) { x.dead = true; throw e; }).then(function (p) {
-    p.id = x.id; p.again = x.again;
-    return (S.settings.hasKey ? tagPhoto(p.photo).then(function (t) { p.tags = t; }, function (e) { tally.warn = msg(e); }) : Promise.resolve()).then(function () {
-      x.again = true; store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: true }); });
-      return run('addItem', p);
-    }).then(function (r) {
-      if (!item(r.item.id)) S.items.push(r.item);
-      thumbs[r.item.id] = p.thumb; tally.ok++;
+  var o = x.old;
+  return shrink(x.f).catch(function (e) { x.dead = !!e.dead; throw e; }).then(function (p) {
+    p.id = x.id; p.again = x.again && !o; if (o) p.tags = o.tags;
+    return (S.settings.hasKey && (!o || o.retag) ? tagPhoto(p.photo).then(function (t) { p.tags = t; }, function (e) { tally.warn = msg(e); }) : Promise.resolve()).then(function () {
+      x.again = true; return store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: true, old: o }); });
+    }).then(function () {
+      /* a replacement keeps the same id, so what you wore stays linked to it. The new photo is safe on this device before the old one goes. */
+      return o ? run('deleteItem', x.id).catch(function (e) { if (!/no longer there/.test(e.message)) throw e; }) : null;
+    }).then(function () { return run('addItem', p); }).then(function (r) {
+      return o && (o.set || o.wash) ? run('saveItem', { id: x.id, set: o.set, status: o.wash ? 'laundry' : 'ready' }) : r.item;
+    }).then(function (n) {
+      if (item(n.id)) S.items = S.items.map(function (y) { return y.id === n.id ? n : y; }); else S.items.push(n);
+      thumbs[n.id] = p.thumb; seen[n.id] = 1; delete bad[n.id]; tally.ok++;
       return store('readwrite', function (s) { return s.delete(x.id); });
     });
   }).catch(function (e) { failed.push(x); failWhy = msg(e); if (x.dead) return store('readwrite', function (s) { return s.delete(x.id); }); });
@@ -587,7 +658,8 @@ var ACT = {
   zoomout: function () { zoomTo(shot.zoom.now / 1.25); }, zoomin: function () { zoomTo(shot.zoom.now * 1.25); },
   lens: function () { var l = shot.lenses.map(function (x) { return x.deviceId; }); useLens(l[(l.indexOf(lensNow()) + 1) % l.length]); },
   camundo: function () { URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
-  sortall: sortAll,
+  sortall: sortAll, heal: heal,
+  fine: function (b) { delete bad[b.dataset.v]; keep(FINE, kept(FINE).split(',').filter(Boolean).concat(b.dataset.v).join(',')); shut(); draw(); },
   edit: function (b) { editSheet(b.dataset.v); },
   wash: function (b) { var i = item(b.dataset.v); b.disabled = true; put({ id: i.id, status: i.status === 'laundry' ? 'ready' : 'laundry' }, i.status === 'laundry' ? 'Back in your closet' : 'In the wash. The app will skip it', b); },
   saveitem: function (b) {
@@ -621,6 +693,7 @@ document.addEventListener('click', function (ev) {
 document.addEventListener('input', function (ev) { if (ev.target.id === 'd1') D.date = ev.target.value; if (ev.target.id === 'd2') D.details = ev.target.value; });
 document.addEventListener('change', function (ev) {
   var t = ev.target;
+  if (t.id === 'newphoto' && t.files[0]) { var nx = swapIn(t.dataset.v, t.files[0], !!bad[t.dataset.v]); shut(); if (nx) { failed = failed.filter(function (x) { return x.id !== nx.id; }); enqueue([nx], true); } }
   if (t.id === 'files') { addFiles(t.files); t.value = ''; }
   if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
   if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
@@ -641,7 +714,7 @@ function loadThumbs(from) {
   run('getThumbs', from).then(function (r) {
     for (var k in r.thumbs) thumbs[k] = r.thumbs[k];
     if (!$('dlg').open && document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(document.activeElement.tagName) < 0) draw();
-    if (r.next) loadThumbs(r.next);
+    if (r.next) loadThumbs(r.next); else inspect();
   }, function () { toast('Some pictures did not load. Close and reopen the app.'); });
 }
 function lock(why) {
