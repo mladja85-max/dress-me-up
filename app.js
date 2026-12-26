@@ -111,11 +111,16 @@ function has(slot) { return S.items.some(function (i) { return i.slot === slot &
 /* Your own events. Each borrows the rules of a built-in one, and its name goes to the AI stylist. Kept on this device. */
 var MINE = 'dress-me-up-events', STYLES = [['casual', 'Relaxed: jeans, T-shirt, sneakers'], ['party', 'Smart casual: nice shirt, neat pants'], ['church', 'Dressy: dress shirt, maybe a jacket'], ['gala', 'Formal: suit']];
 function mine() { try { var l = JSON.parse(kept(MINE) || '[]'); return Array.isArray(l) ? l.filter(function (e) { return e && e.name && e.base; }) : []; } catch (e) { return []; } }
-function events() { return S.events.concat(mine()); }
+/* Built-in events you removed. Only hidden, so they can come back. Kept on this device. */
+var HIDDEN = 'dress-me-up-hidden';
+function hidden() { return kept(HIDDEN).split(',').filter(Boolean); }
+function events() { var x = hidden(); return S.events.filter(function (e) { return x.indexOf(e.id) < 0; }).concat(mine()); }
+function bringBack(id) { return keep(HIDDEN, hidden().filter(function (x) { return x !== id; }).join(',')); }
 function aiSay() { return stylist() ? 'On. Reads your details and coloring, about 2 to 3 cents each time.' : 'Off. Picks are free, from the built-in style rules.'; }
 function eventSheet() {
   open_(head('Add your own event') + '<label for="v_name">What is it?</label><input id="v_name" maxlength="30" placeholder="Bowling" autocomplete="off"><label for="v_base">How do people dress there?</label><select id="v_base">' +
-    STYLES.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</select><button class="btn" style="margin-top:20px" data-do="addevent">Add event</button>');
+    STYLES.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</select><button class="btn" style="margin-top:20px" data-do="addevent">Add event</button>' +
+    (hidden().length ? '<h3 style="margin:26px 0 10px">Bring back a removed event</h3><div class="events">' + S.events.filter(function (e) { return hidden().indexOf(e.id) >= 0; }).map(function (e) { return '<button data-do="unhide" data-v="' + e.id + '">' + ic(ICON[e.id] ? e.id : 'own') + '<span>' + esc(e.name) + '</span></button>'; }).join('') + '</div>' : ''));
   $('v_name').focus();
 }
 /* Off: outfits come from the built-in style rules and cost nothing. On: Google AI picks, for a few cents. Kept on this device. */
@@ -127,7 +132,7 @@ function vDress() {
     return h + '<div class="note">Your closet needs at least one top and one pair of pants before the app can dress you. The more you add, the longer it goes without repeating.' + (S.items.some(function (i) { return i.status === 'sort'; }) ? ' Some of your photos are still waiting to be sorted.' : '') + '</div><button class="btn" data-tab="closet">Add clothes</button>';
   }
   h = '<div class="split"><section>' + h + '<div class="events">' + events().map(function (e) { return '<button data-do="event" data-v="' + e.id + '" aria-pressed="' + (D.event === e.id) + '">' + ic(ICON[e.id] ? e.id : 'own') + '<span>' + esc(e.name) + '</span></button>'; }).join('') + '<button class="own" data-do="newevent">' + ic('plus') + '<span>Something else</span></button></div>' +
-    (mine().some(function (e) { return e.id === D.event; }) ? '<button class="link" data-do="dropevent">Remove this event</button>' : '') +
+    events().filter(function (e) { return e.id === D.event; }).map(function (e) { return '<button class="link" data-do="dropevent">Remove ' + esc(e.name) + '</button>'; }).join('') +
     '<div class="row"><div><label for="d1">Date</label><input type="date" id="d1" value="' + D.date + '"></div>' +
     '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoors" value="' + esc(D.details) + '"></div></div>' +
     (S.settings.hasKey ? '<label class="check pick"><input type="checkbox" role="switch" id="ai"' + (stylist() ? ' checked' : '') + '><span><b>AI stylist</b><span class="soft" id="aisay">' + aiSay() + '</span></span></label>' : '') +
@@ -251,7 +256,7 @@ function vCloset() {
   if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
   var torn = S.items.filter(function (i) { return bad[i.id]; });
   if (!up && torn.length) h += '<div class="note"><b>' + torn.length + (torn.length === 1 ? ' photo' : ' photos') + ' did not save completely.</b> The app repairs what it can. The rest need a new photo.<button class="btn small" style="margin-top:12px" data-do="heal">Repair photos</button></div>';
-  if (!up && !k && wait.length) h += '<div class="note"><b>' + wait.length + (wait.length === 1 ? ' photo needs' : ' photos need') + ' sorting.</b> Tap what each piece is. The next one comes up by itself.<button class="btn small" style="margin-top:12px" data-do="sorthand">Sort ' + (wait.length === 1 ? 'it' : 'them') + ' now</button></div>';
+  if (!up && !k && wait.length) h += '<div class="note"><b>' + wait.length + (wait.length === 1 ? ' photo needs' : ' photos need') + ' sorting.</b> Tap what each piece is. The next one comes up by itself.<button class="btn small" style="margin-top:12px" data-do="sorthand">Sort ' + (wait.length === 1 ? 'it' : 'them') + ' now</button><button class="link" data-do="aiguide">Or let AI do the sorting</button></div>';
   if (!up && here && n - (Number(kept(SAVED).split('|')[1]) || 0) >= 15) h += '<div class="note">Your closet is only on this ' + PLACE + '. Save a backup file, so a lost or broken ' + PLACE + ' does not cost you your work.<button class="btn small" style="margin-top:12px" data-do="backup">Save a backup</button></div>';
   if (!n) return h;
   if (!up && k && wait.length) h += '<button class="btn quiet" style="margin-bottom:18px" data-do="sortall">Sort ' + wait.length + (wait.length === 1 ? ' photo' : ' photos') + '</button>';
@@ -280,6 +285,27 @@ function vWorn() {
         '<button class="btn quiet small" style="margin-top:12px" data-do="wornsee" data-v="' + w.id + '">See it on me</button><button class="link" data-do="unwear" data-v="' + w.id + '">I did not wear this</button></div>';
     }).join('') + '</div>';
 }
+/* ---------- getting a Google AI key, one step at a time ---------- */
+var AISTEP = 'dress-me-up-aistep';
+function out(u, t) { return '<a class="btn" target="_blank" rel="noopener noreferrer" href="' + u + '">' + t + '</a>'; }
+function list(a) { return '<ol class="steps">' + a.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>'; }
+var AIGUIDE = [
+  ['What AI adds', function () { return '<p>Dress Me Up works without AI. With your own Google AI key it can also:</p><ul class="steps"><li><b>Sort your photos</b> by itself, about 1 cent or less each.</li><li><b>Show an outfit on you</b>, about 5 to 7 cents a picture.</li><li><b>Pick outfits as an AI stylist</b>, about 2 to 3 cents each time. This stays off until you turn it on.</li></ul>' +
+    '<p>Google charges you directly, from credit you buy up front. The smallest amount is $5. You need to be 18 or older.</p><p class="soft">Your clothing photos, and your own photo if you add one, are then sent to Google AI.</p>'; }],
+  ['Get your key', function () { return list(['Tap the button below. Google AI Studio opens.', 'Sign in with your own Gmail. Work and school accounts are often blocked.', 'Accept the terms. Google then makes a key for you. If you see none, tap <b>Create API key</b>.', 'Tap the key and copy it.', 'Come back to this app.']) +
+    out('https://aistudio.google.com/apikey', 'Open Google AI Studio') + '<p class="note bad" style="margin-top:14px">Treat the key like a bank card. Never send it to anyone or show it in a screenshot. Whoever has it spends your money.</p>'; }],
+  ['Add $5 of credit', function () { return '<p>Pictures of you need a paid key. Paying also means Google does not use your photos to improve its products.</p>' + list(['Tap the button below. Your projects open.', 'Next to your project, tap <b>Set up billing</b>.', 'Choose your country and add a card.', 'Choose <b>Prepay</b> if Google asks, and buy the smallest amount, $5.', 'Leave <b>auto-reload</b> off. Then it stops when the credit is used up.', 'Come back to this app.']) +
+    out('https://aistudio.google.com/projects', 'Open billing') + '<p class="soft" style="margin-top:12px">Google usually does not refund credit, and it expires after 12 months. If Google puts you on <b>Postpay</b>, you pay per month instead: set a <b>Monthly spend cap</b> on its Spend page.</p>'; }],
+  ['Paste your key', function () { return S.settings.hasKey ? '<p>AI is already on. To use a different key, first tap Remove the key under Me.</p>' : '<label for="g_key">Google AI key</label><input id="g_key" type="password" autocomplete="off"><button class="btn" style="margin-top:14px" data-do="savekey" data-f="g_key">Check and save key</button><p class="note bad" id="g_err" style="margin-top:14px" hidden></p>' +
+    '<p class="soft" style="margin-top:12px">The app asks Google if the key works, then saves it ' + (here ? 'on this ' + PLACE + ' only' : 'in your own Google account') + '. You can remove it any time under Me.</p>'; }]
+];
+/* the step is remembered: phones often restart the app while you are over at Google */
+function aiGuide(n) {
+  n = Math.max(0, Math.min(AIGUIDE.length - 1, n)); keep(AISTEP, n ? String(n) : '');
+  open_(head(AIGUIDE[n][0]) + '<p class="soft" style="margin-top:0">Step ' + (n + 1) + ' of ' + AIGUIDE.length + '</p>' + AIGUIDE[n][1]() +
+    '<div class="row" style="margin-top:20px">' + (n ? '<button class="btn quiet small" data-do="aistep" data-v="' + (n - 1) + '">Back</button>' : '') + (n < AIGUIDE.length - 1 ? '<button class="btn ' + (n ? 'quiet ' : '') + 'small" data-do="aistep" data-v="' + (n + 1) + '">' + (n ? 'Done, next step' : 'Start') + '</button>' : '') + '</div>');
+}
+
 /* A worn outfit on you. A picture made before is shown for free; a new one is only made after a tap on the button that says what it costs. */
 var wornPic = {}, wornMaking = {};
 function wornIds(w) { return w.pieces.map(function (p) { return p.id; }); }
@@ -291,7 +317,7 @@ function wornSheet(id, look) {
       : wornMaking[id] ? '<div class="note">Dressing you. This takes up to a minute. You can close this and come back.</div>'
       : look ? '<div class="note">Looking for your picture</div>'
       : !whole_ ? '<div class="note">The shirt or pants of this outfit are no longer in your closet, so it cannot be shown on you.</div>'
-      : !s.hasMe || !s.hasKey ? '<div class="note">' + (!s.hasMe ? 'To see it on you, first add your photo under Me.' : 'To see it on you, first add a Google AI key under Me.') + '<button class="btn small" style="margin-top:12px" data-do="tome">Go to Me</button></div>'
+      : !s.hasMe || !s.hasKey ? '<div class="note">' + (!s.hasMe ? 'To see it on you, first add your photo under Me.' : 'To see it on you, first turn on AI.') + '<button class="btn small" style="margin-top:12px" data-do="' + (!s.hasMe ? 'tome">Go to Me' : 'aiguide">Set up AI') + '</button></div>'
       : '<div class="note">There is no picture of you in this outfit yet.<button class="btn small" style="margin-top:12px" data-do="wornmake" data-v="' + id + '">Make the picture</button><p class="soft" style="margin:8px 0 0">Costs about 5 to 7 cents with Google AI.</p></div>') +
     '<div class="grid" style="margin-top:14px">' + l.map(function (p) { return '<button class="pc" data-do="closeup" data-v="' + p.id + '" data-w="' + id + '" aria-label="' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>'; }).join('') + '</div>' +
     (gone ? '<p class="soft">' + (gone === 1 ? 'One piece is' : gone + ' pieces are') + ' no longer in your closet.</p>' : '') + '</div>', 'view');
@@ -319,7 +345,7 @@ function vMe() {
     '<div class="panel"><h2>Weather</h2><label for="city" style="margin-top:0">Your city</label><input id="city" placeholder="Fairfax, Virginia" value="' + esc(s.city) + '"><button class="btn small" style="margin-top:10px" data-do="savecity">Save city</button></div>' +
     '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos and shows outfits on you. Outfit picks are free unless you turn on AI stylist under Dress me.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
     '<p class="soft">With a key, your clothing photos and your own photo are sent to Google AI. Turn on billing for the key first: on the free plan Google may use what you send and people may review it.</p>' +
-    (s.hasKey ? '<button class="btn quiet small" data-do="nokey">Remove the key</button>' : '<label for="key">Google AI key</label><input id="key" type="password" autocomplete="off"><button class="btn small" style="margin-top:10px" data-do="savekey">Check and save key</button>') + '</div>' +
+    (s.hasKey ? '<button class="btn quiet small" data-do="nokey">Remove the key</button>' : '<button class="btn small" data-do="aiguide">' + (kept(AISTEP) ? 'Continue setting up AI' : 'Set up AI, step by step') + '</button><label for="key">Already have a Google AI key?</label><input id="key" type="password" autocomplete="off"><button class="btn quiet small" style="margin-top:10px" data-do="savekey" data-f="key">Check and save key</button>') + (s.hasKey ? '<button class="link" data-do="aiguide">How friends get their own key</button>' : '') + '</div>' +
     '<div class="panel"><h2>' + (here ? 'Your closet' : 'Devices') + '</h2>' + (installer ? '<button class="btn" style="margin-bottom:14px" data-do="install">Install the app</button>' : '') +
     (here ? '<p>Everything is saved on this ' + PLACE + ' only. There is no other copy. If you delete the app or clear its data, it is gone.</p><p class="soft">' + (kept(SAVED) ? 'Last backup: ' + esc(nice(kept(SAVED).split('|')[0])) + '.' : 'No backup yet.') + ' To move to another device, open the app there and pick the backup file.</p>' +
       '<button class="btn small" data-do="backup">Save a backup</button><label class="btn quiet small filebtn" style="margin-top:10px">Open a backup<input type="file" id="restore" aria-label="Choose a backup file"></label><button class="link" data-do="wipe">Delete everything</button>'
@@ -845,7 +871,8 @@ function ask(fresh) {
 function redo() { if (tab === 'dress' && $('res')) $('res').innerHTML = vRes(); }
 function dressMe(i, again) {
   var s = S.settings, o = D.res.outfits[i];
-  if (!s.hasMe || !s.hasKey) { toast(!s.hasMe ? 'First add your photo here' : 'First add your Google AI key here'); tab = 'me'; draw(); scrollTo(0, 0); return; }
+  if (!s.hasKey) return ACT.aiguide();
+  if (!s.hasMe) { toast('First add your photo here'); tab = 'me'; draw(); scrollTo(0, 0); return; }
   var ids = o.ids.join(); o.making = true; redo();
   makeLook(o.ids.slice(), again).then(function (r) { o.making = false; if (o.ids.join() === ids) { o.image = 'data:image/jpeg;base64,' + r; o.flat = false; } redo(); }, function (e) { o.making = false; redo(); toast(msg(e)); });
 }
@@ -898,7 +925,7 @@ var ACT = {
     putBackup(k).then(function () { keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
       function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
   },
-  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, FINE, STYLIST].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
+  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
   sorthand: function () { later = {}; sortSheet(); }, sortas: sortAs, sortskip: function (b) { later[b.dataset.v] = 1; sortSheet(); },
   sortdel: function (b) { if (!sure(b, 'Tap again to delete')) return; b.disabled = true; run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); stale = true; sortSheet(); }, function (e) { shut(); toast(msg(e)); }); },
   leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
@@ -906,11 +933,17 @@ var ACT = {
   newevent: eventSheet,
   addevent: function () {
     var n = $('v_name').value.trim().replace(/\s+/g, ' '), l = mine(); if (!n) return toast('Type a name first');
-    var old = events().filter(function (e) { return e.name.toLowerCase() === n.toLowerCase(); })[0];
+    var old = S.events.concat(l).filter(function (e) { return e.name.toLowerCase() === n.toLowerCase(); })[0]; if (old) bringBack(old.id);
     if (!old) { old = { id: 'my-' + newId(), name: n, base: $('v_base').value }; if (!keep(MINE, JSON.stringify(l.concat(old)))) return toast('This browser cannot save your event'); }
     D.event = old.id; shut(); draw();
   },
-  dropevent: function () { keep(MINE, JSON.stringify(mine().filter(function (e) { return e.id !== D.event; }))); D.event = ''; draw(); },
+  dropevent: function () {
+    var id = D.event, e = events().filter(function (x) { return x.id === id; })[0]; if (!e) return;
+    var own = mine().some(function (x) { return x.id === id; });
+    if (!(own ? keep(MINE, JSON.stringify(mine().filter(function (x) { return x.id !== id; }))) : keep(HIDDEN, hidden().concat(id).join(',')))) return toast('This browser cannot save that');
+    D.event = ''; draw(); toast(e.name + ' is removed.' + (own ? '' : ' To bring it back, tap Something else'));
+  },
+  unhide: function (b) { bringBack(b.dataset.v); D.event = b.dataset.v; shut(); draw(); },
   go: function () { ask(true); },
   more: function () { ask(false); },
   swap: function (b) { bigPhoto(+b.dataset.i, b.dataset.v); }, wardrobe: function (b) { wardrobe(+b.dataset.i, b.dataset.v, ''); },
@@ -965,8 +998,14 @@ var ACT = {
   savelook: function (b) { b.disabled = true; save({ look: $('look').value }, 'Saved'); },
   savecity: function (b) { b.disabled = true; var c = $('city').value.trim();
     (c ? findCity(c) : Promise.resolve({ city: '' })).then(function (x) { save(x, c ? 'City saved' : 'City removed'); }, function (e) { b.disabled = false; toast(msg(e)); }); },
-  savekey: function (b) { if (!$('key').value.trim()) return toast('Paste the key first'); b.disabled = true; b.textContent = 'Checking the key'; var k = $('key').value.trim();
-    google_({ model: TEXT_MODEL, input: 'Reply with ok.' }, k).then(function () { KEY = k; save({ key: k }, 'The key works. AI is on').then(sortAll); }, function (e) { b.disabled = false; b.textContent = 'Check and save key'; toast(msg(e)); }); },
+  aiguide: function () { aiGuide(S.settings.hasKey ? 0 : Number(kept(AISTEP)) || 0); }, aistep: function (b) { aiGuide(+b.dataset.v); },
+  savekey: function (b) {
+    var k = $(b.dataset.f).value.trim(), err = b.dataset.f === 'g_key' ? $('g_err') : null;
+    function say(t) { if (err) { err.textContent = t; err.hidden = false; } else toast(t); } /* a message at the bottom would be behind the guide */
+    if (!k) return say('Paste the key first'); if (err) err.hidden = true;
+    b.disabled = true; b.textContent = 'Checking the key';
+    google_({ model: TEXT_MODEL, input: 'Reply with ok.' }, k).then(function () { KEY = k; keep(AISTEP, ''); shut(); save({ key: k }, 'The key works. AI is on').then(sortAll); }, function (e) { b.disabled = false; b.textContent = 'Check and save key'; say(msg(e)); });
+  },
   nokey: function (b) { if (sure(b, 'Tap again to remove it')) { b.disabled = true; KEY = ''; save({ key: '' }, 'Key removed. AI is off'); } }
 };
 function put(d, ok, b) {
