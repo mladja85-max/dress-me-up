@@ -1,4 +1,5 @@
-/* Dress Me Up. This file holds nothing personal: the app link and secret code are kept only on your own devices. */
+/* Dress Me Up. This file holds nothing personal: closets, links and codes are kept only on each person's own devices.
+   A closet lives on the device itself (device.js) or in a person's own Google account (apps-script). */
 var S = null, thumbs = {}, tab = 'dress', filter = 'all', up = null;
 var D = { event: '', date: today(), details: '', res: null, shown: [], busy: false };
 var $ = function (id) { return document.getElementById(id); };
@@ -8,6 +9,11 @@ var LINK = 'dress-me-up-link', CODE = 'dress-me-up-code', installer = null;
 function keep(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); return true; } catch (e) { return false; } }
 function kept(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
 var link = kept(LINK), code = kept(CODE);
+var HOME = 'dress-me-up-home', SAVED = 'dress-me-up-backup', here = kept(HOME) === 'device'; /* here: the closet is on this device */
+var UA = navigator.userAgent, APPLE = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+var PLACE = /iPhone|Android.*Mobile/.test(UA) ? 'phone' : APPLE || /Android/.test(UA) ? 'tablet' : 'computer';
+function installed() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+function appLink() { return location.origin + location.pathname; }
 function goodLink(u) { return /^https:\/\/script\.google\.com\/macros\/(u\/\d+\/)?s\/[\w-]+\/exec$/.test(u); }
 function goodCode(c) { return /^[0-9a-f]{64}$/.test(c); }
 /* a device link carries both after the #, which browsers never send to any server */
@@ -27,6 +33,7 @@ function send(fn, args, tries) {
   });
 }
 function run(fn) {
+  if (here) return onDevice(fn, [].slice.call(arguments, 1));
   return send(fn, [].slice.call(arguments, 1), 2).then(function (j) {
     if (j.e === 'CODE') { code = ''; keep(CODE, ''); lock('That code is not right, or it was changed. Paste the current one.'); throw new Error('This device needs the secret code.'); }
     if (j.e) throw new Error(j.e);
@@ -167,6 +174,26 @@ function section(i) {
 }
 function kinds(s) { return S.types[s] ? [s] : s === 'watch' || s === 'extra' ? ['Accessory'] : s === 'suit' ? [BLAZER] : Object.keys(S.types).filter(function (t) { return S.types[t].slot === s && t !== BLAZER; }); }
 
+/* ---------- sorting by hand, one photo after another ---------- */
+var KINDS = [['Shirts', ['T-shirt', 'Polo', 'Casual shirt', 'Dress shirt']], ['Over a shirt', ['Sweater', 'Hoodie', 'Jacket', BLAZER, 'Coat']], ['Pants', ['Dress pants', 'Casual pants', 'Jeans', 'Sweatpants', 'Shorts']],
+  ['Shoes', ['Dress shoes', 'Casual shoes', 'Sneakers', 'Boots', 'Sandals']], ['Everything else', ['Socks', 'Belt', 'Tie', 'Hat', 'Watch', 'Accessory']]], later = {}, stale = false;
+function sortSheet() {
+  var l = S.items.filter(function (i) { return i.status === 'sort' && !later[i.id]; }), i = l[0];
+  if (!i) { var left = Object.keys(later).length; later = {}; shut(); draw(); return toast(left ? 'Done. The ones you skipped are still waiting' : 'All sorted'); }
+  open_(head('What is this?') + '<div class="sorter"><div><img id="big" alt="Piece to sort" src="' + src(i.id) + '"><p class="soft">' + (l.length === 1 ? 'Last one' : l.length + ' left') + '</p></div><div>' +
+    KINDS.map(function (g) { return '<h3>' + g[0] + '</h3><div class="kinds">' + g[1].map(function (t) { return '<button data-do="sortas" data-i="' + i.id + '" data-v="' + t + '">' + t + '</button>'; }).join('') + '</div>'; }).join('') +
+    '<div class="row"><div><label for="s_color">Main color</label><select id="s_color">' + opts(S.colors, i.color) + '</select></div><div><label for="s_pattern">Pattern</label><select id="s_pattern">' + opts(S.patterns, i.pattern) + '</select></div></div>' +
+    '<p class="soft" style="margin-top:6px">The color is read from the photo. Fix it before you tap the kind.</p><button class="link" data-do="sortskip" data-v="' + i.id + '">Skip</button> &nbsp; <button class="link" data-do="sortdel" data-v="' + i.id + '">Delete this photo</button></div></div>', 'view');
+  run('getPhotos', [i.id]).then(function (r) { var b = $('big'), n = document.querySelector('[data-do=sortskip]'); if (b && n && n.dataset.v === i.id && r[i.id]) b.src = 'data:image/jpeg;base64,' + r[i.id]; }, function () {});
+}
+function sortAs(b) {
+  var watch = b.dataset.v === 'Watch', type = watch ? 'Accessory' : b.dataset.v, t = S.types[type], c = $('s_color').value, name = watch ? 'watch' : type === BLAZER ? 'blazer' : type === 'T-shirt' ? type : type.toLowerCase();
+  document.querySelectorAll('.kinds button').forEach(function (x) { x.disabled = true; });
+  run('saveItem', { id: b.dataset.i, type: type, name: c.charAt(0).toUpperCase() + c.slice(1) + ' ' + name, color: c, pattern: $('s_pattern').value, dress: t.dress, warm: t.warm, set: watch ? 'watch' : '' }).then(function (n) {
+    S.items = S.items.map(function (x) { return x.id === n.id ? n : x; }); stale = true; if ($('dlg').open) sortSheet(); else refresh();
+  }, function (e) { document.querySelectorAll('.kinds button').forEach(function (x) { x.disabled = false; }); shut(); toast(msg(e)); });
+}
+
 /* ---------- moving pieces between sections ---------- */
 var sel = null; /* ids picked for moving, or null when not picking */
 function chosen() { return S.items.filter(function (i) { return sel && sel[i.id]; }); }
@@ -219,11 +246,12 @@ function vCloset() {
   var h = (n && !up ? '<div class="ctop">' : '') + '<h1>' + (n ? n + (n === 1 ? ' piece' : ' pieces') + ' in your closet' : 'Let\'s fill your closet') + '</h1>';
   if (up) h += '<div class="panel"><p id="upt">' + up.verb + ' ' + Math.min(up.total, up.done + 1) + ' of ' + up.total + '. Keep the app open.</p><progress max="' + up.total + '" value="' + up.done + '"></progress></div>';
   if (n) h += '<div class="row addmore">' + adders() + '</div></div>';
-  else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. The app sorts them for you.</div><div class="two">' + adders() + '</div></div>';
+  else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. ' + (k ? 'The app sorts them for you.' : 'Then tap what each one is.') + '</div><div class="two">' + adders() + '</div></div>';
   if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
   var torn = S.items.filter(function (i) { return bad[i.id]; });
   if (!up && torn.length) h += '<div class="note"><b>' + torn.length + (torn.length === 1 ? ' photo' : ' photos') + ' did not save completely.</b> The app repairs what it can. The rest need a new photo.<button class="btn small" style="margin-top:12px" data-do="heal">Repair photos</button></div>';
-  if (!up && !k) h += '<div class="note">Sorting is done by AI, and it is not on yet. You can add photos now. They will sort themselves as soon as you turn it on.<button class="btn small" style="margin-top:12px" data-tab="me">Turn on sorting</button></div>';
+  if (!up && !k && wait.length) h += '<div class="note"><b>' + wait.length + (wait.length === 1 ? ' photo needs' : ' photos need') + ' sorting.</b> Tap what each piece is. The next one comes up by itself.<button class="btn small" style="margin-top:12px" data-do="sorthand">Sort ' + (wait.length === 1 ? 'it' : 'them') + ' now</button></div>';
+  if (!up && here && n - (Number(kept(SAVED).split('|')[1]) || 0) >= 15) h += '<div class="note">Your closet is only on this ' + PLACE + '. Save a backup file, so a lost or broken ' + PLACE + ' does not cost you your work.<button class="btn small" style="margin-top:12px" data-do="backup">Save a backup</button></div>';
   if (!n) return h;
   if (!up && k && wait.length) h += '<button class="btn quiet" style="margin-bottom:18px" data-do="sortall">Sort ' + wait.length + (wait.length === 1 ? ' photo' : ' photos') + '</button>';
   var secs = GROUPS.map(function (g) { return [g[0], g[1], S.items.filter(function (i) { return section(i) === g[0]; }).reverse()]; }).filter(function (g) { return g[2].length; });
@@ -262,9 +290,12 @@ function vMe() {
     '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos and shows outfits on you. Outfit picks are free unless you turn on AI stylist under Dress me.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
     '<p class="soft">With a key, your clothing photos and your own photo are sent to Google AI. Turn on billing for the key first: on the free plan Google may use what you send and people may review it.</p>' +
     (s.hasKey ? '<button class="btn quiet small" data-do="nokey">Remove the key</button>' : '<label for="key">Google AI key</label><input id="key" type="password" autocomplete="off"><button class="btn small" style="margin-top:10px" data-do="savekey">Check and save key</button>') + '</div>' +
-    '<div class="panel"><h2>Devices</h2>' + (installer ? '<button class="btn" style="margin-bottom:14px" data-do="install">Install the app</button>' : '') +
-    '<p>To use the app on another phone or PC, copy your device link and open it there.</p><p class="soft">The link holds your secret code. Send it only to yourself.</p>' +
-    '<button class="btn quiet small" data-do="share">Copy device link</button><button class="link" data-do="leave">Disconnect this device</button></div></div>';
+    '<div class="panel"><h2>' + (here ? 'Your closet' : 'Devices') + '</h2>' + (installer ? '<button class="btn" style="margin-bottom:14px" data-do="install">Install the app</button>' : '') +
+    (here ? '<p>Everything is saved on this ' + PLACE + ' only. There is no other copy. If you delete the app or clear its data, it is gone.</p><p class="soft">' + (kept(SAVED) ? 'Last backup: ' + esc(nice(kept(SAVED).split('|')[0])) + '.' : 'No backup yet.') + ' To move to another device, open the app there and pick the backup file.</p>' +
+      '<button class="btn small" data-do="backup">Save a backup</button><label class="btn quiet small filebtn" style="margin-top:10px">Open a backup<input type="file" id="restore" aria-label="Choose a backup file"></label><button class="link" data-do="wipe">Delete everything</button>'
+      : '<p>To use the app on another phone or PC, copy your device link and open it there.</p><p class="soft">The link holds your secret code. Send it only to yourself.</p>' +
+      '<button class="btn quiet small" data-do="share">Copy device link</button><button class="link" data-do="leave">Disconnect this device</button>') + '</div>' +
+    '<div class="panel"><h2>Share the app</h2><p>Friends start with their own empty closet, saved on their own phone. Nothing of yours is in this link.</p><button class="btn quiet small" data-do="invite">Send the app to a friend</button></div></div>';
 }
 
 /* ---------- sheets ---------- */
@@ -614,6 +645,7 @@ function pump() {
     up = null; if (S && !$('dlg').open && !shot && tab !== 'me') draw();
     if (!tally.ok && failed.length) { if (failed.length === 1 && failed[0].old && S && !shot) stuck(failed[0]); else toast('Not added. ' + failWhy); return; }
     toast(tally.fixed && tally.fixed === tally.ok ? 'Photo replaced' + (tally.ok > 1 ? ' on ' + tally.ok + ' pieces' : '') : tally.warn ? 'Added ' + tally.ok + ', but not all are sorted. ' + tally.warn : 'Added ' + tally.ok + (tally.ok === 1 ? ' piece' : ' pieces') + (S && S.settings.hasKey && tally.ok ? ' and sorted' : ''));
+    if (S && !S.settings.hasKey && tally.ok > tally.fixed && tab === 'closet' && !shot && !$('dlg').open) sortSheet();
   }
 }
 function upload(x) {
@@ -762,6 +794,9 @@ function dressMe(i, again) {
 function save(d, ok) { return run('saveSettings', d).then(function (s) { S.settings = s; if (tab === 'me') draw(); toast(ok); }, function (e) { if (tab === 'me') draw(); toast(msg(e)); }); }
 function sure(b, t) { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = t; return false; }
 
+var ready_ = null, readyN = 0, opened = null;
+function backedUp() { keep(SAVED, today() + '|' + readyN); draw(); toast('Backup saved. Keep a copy somewhere else, like your email or a cloud drive'); }
+
 var ACT = {
   close: shut,
   connect: function () {
@@ -773,13 +808,41 @@ var ACT = {
   },
   again_: start,
   relink: function () { lock(''); },
-  install: function () { var i = installer; installer = null; i.prompt(); i.userChoice.then(function () { draw(); }); },
+  install: function () { var i = installer; installer = null; i.prompt(); i.userChoice.then(function () { if (S) draw(); else welcome(true); }); },
   share: function () {
     var u = deviceLink();
     (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('Copied. Open it on your other device, then delete the message'); }, function () {
       open_(head('Link for your other device') + '<label for="dl">Copy this</label><textarea id="dl" rows="6" readonly>' + esc(u) + '</textarea>');
     });
   },
+  here_: function () {
+    keepSafe(); closetDb().then(function () { here = true; if (!keep(HOME, 'device')) toast('This browser may forget your closet. Use a normal window, not a private one'); start(); }, function (e) { toast(msg(e)); });
+  },
+  google: function () { connect(''); }, back_: function () { welcome(true); }, anyway: function () { welcome(true); },
+  invite: function () {
+    var u = appLink();
+    if (navigator.share && PLACE !== 'computer') return navigator.share({ title: 'Dress Me Up', text: 'An app that picks outfits from your own clothes.', url: u }).catch(function () {});
+    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('Link copied. Paste it in a message'); }, function () { open_(head('Link to the app') + '<textarea rows="3" readonly aria-label="Link to the app">' + esc(u) + '</textarea>'); });
+  },
+  backup: function (b) {
+    if (up) return toast('Wait until the photos are added');
+    b.disabled = true; b.textContent = 'Making the file'; var n = S.items.length;
+    makeBackup(mine()).then(function (f) {
+      ready_ = new File([f], 'dress-me-up-backup-' + today() + '.json', { type: 'application/json' }); readyN = n;
+      /* iPhones save a file through the share menu, which only opens right after a tap */
+      if (APPLE && navigator.canShare && navigator.canShare({ files: [ready_] })) return open_(head('Your backup is ready') + '<p>Tap the button, then choose Save to Files.</p><button class="btn" data-do="savefile">Save the file</button>');
+      var a = document.createElement('a'); a.href = URL.createObjectURL(ready_); a.download = ready_.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000); backedUp();
+    }).catch(function (e) { toast(msg(e)); draw(); });
+  },
+  savefile: function () { navigator.share({ files: [ready_] }).then(function () { shut(); backedUp(); }, function () {}); },
+  putback: function (b) {
+    b.disabled = true; b.textContent = 'Opening the backup'; var k = opened;
+    putBackup(k).then(function () { keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
+      function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
+  },
+  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, FINE, STYLIST].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
+  sorthand: function () { later = {}; sortSheet(); }, sortas: sortAs, sortskip: function (b) { later[b.dataset.v] = 1; sortSheet(); },
+  sortdel: function (b) { if (!sure(b, 'Tap again to delete')) return; b.disabled = true; run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); stale = true; sortSheet(); }, function (e) { shut(); toast(msg(e)); }); },
   leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
   event: function (b) { D.event = b.dataset.v; draw(); },
   newevent: eventSheet,
@@ -860,6 +923,13 @@ document.addEventListener('change', function (ev) {
   var t = ev.target;
   if (t.classList.contains('newphoto') && t.files[0]) replace(t.dataset.v, t.files[0]);
   if (t.id === 'files') { addFiles(t.files); t.value = ''; }
+  if (t.id === 'restore' && t.files[0]) {
+    readBackup(t.files[0]).then(function (b) {
+      var n = S && here ? S.items.length : 0; opened = b;
+      open_(head('Open this backup?') + '<p>It holds ' + b.count + (b.count === 1 ? ' piece' : ' pieces') + (b.date ? ' from ' + esc(nice(b.date)) : '') + '.' + (n ? ' It replaces the ' + n + (n === 1 ? ' piece' : ' pieces') + ' you have here now.' : '') + '</p><button class="btn" data-do="putback">' + (n ? 'Replace my closet' : 'Open my closet') + '</button>');
+    }, function (e) { toast(msg(e)); });
+    t.value = '';
+  }
   if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
   if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
   if (t.id === 'strict') save({ strict: t.checked }, t.checked ? 'Shirts and jackets rest too' : 'Only full outfits rest');
@@ -875,6 +945,7 @@ document.addEventListener('change', function (ev) {
   }
 });
 
+$('dlg').addEventListener('close', function () { if (stale) { stale = false; refresh(); } });
 function loadThumbs(from) {
   run('getThumbs', from).then(function (r) {
     for (var k in r.thumbs) thumbs[k] = r.thumbs[k];
@@ -884,27 +955,40 @@ function loadThumbs(from) {
 }
 function lock(why) {
   S = null; sel = null; shut(); $('nav').hidden = true; $('movebar').hidden = true; $('face').hidden = true;
-  $('main').innerHTML = '<div class="lock"><h1>Connect this device</h1>' + (why ? '<div class="note bad">' + esc(why) + '</div>' : '') + '<div class="panel">' +
-    '<label for="c_link" style="margin-top:0">App link</label><input id="c_link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ends in /exec" value="' + esc(link) + '">' +
+  if (why || link) connect(why); else welcome();
+}
+function connect(why) {
+  $('main').innerHTML = '<div class="lock"><h1>Connect this device</h1>' + (why ? '<div class="note bad">' + esc(why) + '</div>' : '') + '<div class="panel"><p class="soft">Only for a closet that is already set up with Google Apps Script.</p>' +
+    '<label for="c_link">App link</label><input id="c_link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ends in /exec" value="' + esc(link) + '">' +
     '<label for="c_code">Secret code</label><input id="c_code" type="password" autocomplete="off" placeholder="From the setup log">' +
-    '<button class="btn" style="margin-top:18px" data-do="connect">Connect</button><p class="soft" style="margin:14px 0 0">Both stay on this device only.</p></div></div>';
+    '<button class="btn" style="margin-top:18px" data-do="connect">Connect</button><p class="soft" style="margin:14px 0 0">Both stay on this device only.</p></div><button class="link" data-do="back_">Keep a closet on this ' + PLACE + ' instead</button></div>';
+}
+/* The first screen for someone new. On an iPhone the installed app and the browser each have their own storage, so there the app is installed first. */
+function welcome(go) {
+  var inside = /FBAN|FBAV|Instagram|Line\/|; wv\)/.test(UA), first = APPLE && !installed() && !go;
+  $('main').innerHTML = '<div class="lock" id="hello"><h1>Outfits from the clothes you own</h1><p class="lead">Photograph your clothes once. Say where you are going, and the app dresses you for the event and the weather, without repeating an outfit for three months.</p><div class="panel">' +
+    (inside ? '<div class="note"><b>Open this in ' + (APPLE ? 'Safari' : 'Chrome') + ' first.</b> You are inside another app, which may not keep your closet. Use its menu and choose to open in the browser.</div>' : '') +
+    (first ? '<h2>Install it first</h2><ol class="steps"><li>Tap the Share button in the browser.</li><li>Choose Add to Home Screen, then Add.</li><li>Open Dress Me Up from your Home Screen.</li></ol><button class="link" data-do="anyway">Use it in the browser instead</button>'
+      : '<button class="btn" data-do="here_">Start on this ' + PLACE + '</button>' + (installer ? '<button class="btn quiet" style="margin-top:10px" data-do="install">Install the app</button>' : '') +
+        '<p class="soft" style="margin:14px 0 0">Free, no account. Your clothes and photos are saved on this ' + PLACE + ' only.</p>') + '</div>' +
+    (first ? '' : '<label class="link filelink">Open a backup file<input type="file" id="restore" aria-label="Choose a backup file"></label>') + '<button class="link" data-do="google">Connect to my Google closet</button></div>';
 }
 function start() {
-  if (!goodLink(link) || !goodCode(code)) return lock('');
+  if (!here && (!goodLink(link) || !goodCode(code))) return lock('');
   $('main').innerHTML = '<p class="busy">Opening your closet</p>';
   run('boot').then(function (r) { S = r; tab = S.items.length ? 'dress' : 'closet'; draw(); loadThumbs(2); resume(); }, function (e) {
-    if (!code) return;
-    $('main').innerHTML = '<h1>The app did not open</h1><div class="note bad">' + esc(msg(e)) + '</div><button class="btn" data-do="again_">Try again</button><button class="link" data-do="relink">Change the app link</button>';
+    if (!code && !here) return;
+    $('main').innerHTML = '<h1>The app did not open</h1><div class="note bad">' + esc(msg(e)) + '</div><button class="btn" data-do="again_">Try again</button>' + (here ? '' : '<button class="link" data-do="relink">Change the app link</button>');
   });
 }
-function adopt(a) { link = a[0]; code = a[1]; return keep(LINK, link) && keep(CODE, code); }
+function adopt(a) { here = false; keep(HOME, ''); link = a[0]; code = a[1]; return keep(LINK, link) && keep(CODE, code); }
 function fromAddress() {
   var a = readDevice(location.hash);
   if (location.hash) history.replaceState(null, '', location.pathname);
   if (a) adopt(a);
 }
 addEventListener('hashchange', function () { fromAddress(); start(); });
-addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installer = e; if (S && tab === 'me') draw(); });
+addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installer = e; if (S && tab === 'me') draw(); else if ($('hello')) welcome(true); });
 addEventListener('appinstalled', function () { installer = null; if (S && tab === 'me') draw(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 fromAddress();
