@@ -59,9 +59,10 @@ function pic(id, alt) { return src(id) ? '<img alt="' + esc(alt || '') + '" src=
 function msg(e) {
   var t = (e && e.message) || String(e);
   t = t.replace(/^(Error|Exception):\s*/, '');
-  if (t.indexOf('REPEAT|') === 0) return 'You wore this combination on ' + nice(t.slice(7)) + '. It has to rest ' + S.settings.months + ' months. Swap the top or the pants.';
+  if (t.indexOf('REPEAT|') === 0) return 'You wore this combination on ' + nice(t.slice(7)) + '. It has to rest ' + months(S.settings.months) + '. Swap the top or the pants.';
   return t;
 }
+function months(n) { return n + (Number(n) === 1 ? ' month' : ' months'); }
 var tt;
 function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(function () { $('toast').hidden = true; }, 4500); }
 function opts(list, cur, blank) { return (blank !== undefined ? '<option value="">' + esc(blank) + '</option>' : '') + list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
@@ -153,10 +154,10 @@ function vLook(o, i) {
   var n = ps.filter(function (p) { return rank(p) < 9; }).length;
   var html = ps.map(function (p) {
     var b = rank(p) < 9 && n === 2;
-    return '<button class="pc' + (rank(p) < 9 ? (b ? ' m2' : ' m3') : '') + '" data-do="swap" data-i="' + i + '" data-v="' + p.id + '" aria-label="Open ' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>';
+    return '<button class="pc' + (rank(p) < 9 ? (b ? ' m2' : ' m3') : '') + '" data-do="swap" data-i="' + i + '" data-v="' + p.id + '" aria-label="Open ' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + wasTag(p.id, o.wid) + '</span></button>';
   }).join('');
   return '<article class="look"><h2>Look ' + (i + 1) + '</h2>' + (o.image && !o.flat ? '<img class="onme" alt="You wearing this outfit" src="' + o.image + '">' : '<div class="lay">' + html + '</div>') +
-    '<p>' + esc(o.why) + '</p>' +
+    '<p>' + esc(o.why) + '</p>' + wornNote(o) +
     (o.done ? '<p><b>Saved for ' + esc(nice(o.done)) + '.</b> It rests until ' + esc(nice(freeOn(o.done, S.settings.months))) + '.</p>'
       : '<div class="row"><button class="btn small" data-do="wear" data-i="' + i + '">Wear this</button>' +
         (o.image ? '<button class="btn quiet small" data-do="flip" data-i="' + i + '">' + (o.flat ? 'Show on me' : 'Show pieces') + '</button>'
@@ -268,7 +269,7 @@ function vCloset() {
 }
 function vWorn() {
   var h = '<h1>What you wore</h1>', m = S.settings.months, t = today();
-  if (!S.wears.length) return h + '<div class="note">Nothing here yet. When you tap Wear this on an outfit, it lands here and rests for ' + m + ' months before the app suggests it again.</div>';
+  if (!S.wears.length) return h + '<div class="note">Nothing here yet. When you tap Wear this on an outfit, it lands here and rests for ' + months(m) + ' before the app suggests it again.</div>';
   return h + '<p class="soft">The tape shows how far each outfit is through its ' + m + '-month rest.</p><div class="cols">' +
     S.wears.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (w) {
       var f = freeOn(w.date, m), all = days(w.date, f), gone = days(w.date, t), left = days(t, f), pc = Math.max(0, Math.min(100, gone / all * 100));
@@ -284,7 +285,7 @@ function vMe() {
   return '<h1>Me</h1><div class="cols"><div class="panel"><div class="me">' + (src('me') ? '<img alt="Your photo" src="' + src('me') + '">' : '<i>' + ic('me') + '</i>') + '<div><p>' + (s.hasMe ? 'This is the photo the app dresses.' : 'Add one full-length photo of yourself, facing the camera, head to shoes.') + '</p>' +
     '<label class="btn quiet small filebtn">' + (s.hasMe ? 'Change photo' : 'Add my photo') + '<input type="file" id="mefile" accept="image/*"></label></div></div>' +
     '<label for="look">What suits you</label><textarea id="look" rows="3" maxlength="600" placeholder="Medium skin, dark hair. I like navy, no yellow. Slim fit.">' + esc(s.look) + '</textarea><p class="soft" style="margin-top:6px">Used by the AI stylist.</p><button class="btn small" data-do="savelook">Save</button></div>' +
-    '<div class="panel"><h2>No repeats</h2><label for="mon">Rest an outfit for</label><select id="mon">' + [3, 4, 5, 6, 9, 12].map(function (n) { return '<option value="' + n + '"' + (s.months === n ? ' selected' : '') + '>' + n + ' months</option>'; }).join('') + '</select>' +
+    '<div class="panel"><h2>No repeats</h2><label for="mon">Rest an outfit for</label><select id="mon">' + [1, 2, 3, 4, 5, 6, 9, 12].map(function (n) { return '<option value="' + n + '"' + (s.months === n ? ' selected' : '') + '>' + months(n) + '</option>'; }).join('') + '</select>' +
     '<label class="check"><input type="checkbox" id="strict"' + (s.strict ? ' checked' : '') + '><span>Also rest every shirt, sweater and jacket on its own. Needs a big closet.</span></label></div>' +
     '<div class="panel"><h2>Weather</h2><label for="city" style="margin-top:0">Your city</label><input id="city" placeholder="Fairfax, Virginia" value="' + esc(s.city) + '"><button class="btn small" style="margin-top:10px" data-do="savecity">Save city</button></div>' +
     '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos and shows outfits on you. Outfit picks are free unless you turn on AI stylist under Dress me.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
@@ -300,8 +301,8 @@ function vMe() {
 
 /* ---------- sheets ---------- */
 function editSheet(id) {
-  var i = item(id), last = S.wears.filter(function (w) { return w.date <= today() && w.pieces.some(function (p) { return p.id === id; }); }).map(function (w) { return w.date; }).sort().pop();
-  open_(head(i.name) + '<img class="photo" id="bigpic" alt="' + esc(i.name) + '" src="' + src(id) + '"><p class="soft" style="margin-top:8px">' + (last ? 'Last worn ' + esc(nice(last)) + '.' : 'Not worn yet.') + '</p>' +
+  var i = item(id);
+  open_(head(i.name) + '<img class="photo" id="bigpic" alt="' + esc(i.name) + '" src="' + src(id) + '">' + history_(id) +
     newPhoto(id, !!bad[id]) +
     (bad[id] ? '<button class="link" data-do="fine" data-v="' + id + '">This photo is fine</button>' : '') +
     (i.status === 'sort' ? '' : '<button class="btn quiet small" data-do="wash" data-v="' + id + '">' + (i.status === 'laundry' ? 'Back from the wash' : 'Put in the wash') + '</button>') +
@@ -322,7 +323,7 @@ function bigPhoto(i, id) {
   var o = D.res.outfits[i], p = item(id); if (!p) return;
   open_(head(p.name) + '<div class="bigwrap"><img id="big" alt="' + esc(p.name) + '" src="' + (full[id] || src(id)) + '">' + (o.done ? '' : '<div class="onpic">' +
     (['top', 'bottom'].indexOf(p.slot) < 0 ? '<button data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : '') +
-    '<button class="main" data-do="wardrobe" data-i="' + i + '" data-v="' + id + '">Replace</button></div>') + '</div>', 'view');
+    '<button class="main" data-do="wardrobe" data-i="' + i + '" data-v="' + id + '">Replace</button></div>') + '</div>' + history_(id), 'view');
   if (!full[id]) run('getPhotos', [id]).then(function (r) { if (!r[id]) return; full[id] = 'data:image/jpeg;base64,' + r[id]; var b = $('big'); if (b && b.alt === p.name && $('dlg').open) b.src = full[id]; }, function () {});
 }
 /* everything you own that is ready to wear, the same kind first */
@@ -334,7 +335,7 @@ function wardrobe(i, id, only) {
   pk = { i: i, id: id };
   open_(head('Replace ' + cur.name) + '<div class="chips"><button data-do="wsec" data-v="" aria-pressed="' + !only + '">All <em>' + all.length + '</em></button>' + secs.map(function (g) { return '<button data-do="wsec" data-v="' + g[0] + '" aria-pressed="' + (only === g[0]) + '">' + g[1] + ' <em>' + g[2].length + '</em></button>'; }).join('') + '</div>' +
     secs.filter(function (g) { return !only || g[0] === only; }).map(function (g) {
-      return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + '</span></button>'; }).join('') + '</div></section>';
+      return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + wasTag(x.id) + '</span></button>'; }).join('') + '</div></section>';
     }).join(''), 'wide');
 }
 /* The new piece takes the place of its own kind. A sweater can give way to a coat, but a look always keeps a shirt and pants. */
@@ -366,6 +367,31 @@ function addWatches(looks) {
     });
     if (best) { o.ids.push(best.id); used[best.id] = (used[best.id] || 0) + 1; }
   });
+}
+
+/* ---------- worn before: when, and for what ---------- */
+/* newest first. skip: the outfit just saved from this very look */
+function wearsOf(id, skip) { return S.wears.filter(function (w) { return w.id !== skip && w.pieces.some(function (p) { return p.id === id; }); }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }); }
+function ago(d) {
+  var n = days(d, today());
+  return n < 0 ? 'Planned' : n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 14 ? n + ' days ago' : n < 60 ? Math.floor(n / 7) + ' weeks ago' : n < 365 ? Math.floor(n / 30.4) + ' months ago' : 'Over a year ago';
+}
+/* the last time it was on you; an outfit planned for later only counts if there is none */
+function lastWear(id, skip) { var l = wearsOf(id, skip); return l.filter(function (w) { return w.date <= today(); })[0] || l[l.length - 1]; }
+function wasTag(id, skip) { var w = lastWear(id, skip); return w ? '<small class="was' + (freeOn(w.date, S.settings.months) > today() ? ' soon' : '') + '">' + ago(w.date) + '</small>' : ''; }
+function wearLine(w) { return ago(w.date) + ', ' + nice(w.date) + (w.event ? ', ' + w.event : ''); }
+/* under a look: every piece of clothing in it that you wore before. Shoes, belts and the rest only get the tag on their photo. */
+function wornNote(o) {
+  var l = o.ids.map(item).filter(function (p) { return p && ['coat', 'layer', 'top', 'bottom', 'tie', 'hat'].indexOf(p.slot) >= 0 && lastWear(p.id, o.wid); });
+  if (!l.length) return '';
+  return '<div class="before"><b>You wore this before</b><ul>' + l.map(function (p) {
+    var w = lastWear(p.id, o.wid), same = wearsOf(p.id, o.wid).filter(function (x) { return x !== w && x.event && x.event === D.rname && x.event !== w.event; })[0];
+    return '<li>' + esc(p.name) + ': <span>' + esc(wearLine(w)) + (same ? '. To ' + esc(same.event) + ' on ' + esc(nice(same.date)) : '') + '</span></li>';
+  }).join('') + '</ul></div>';
+}
+function history_(id) {
+  var l = wearsOf(id); if (!l.length) return '<p class="soft hist">Not worn yet.</p>';
+  return '<div class="before hist"><b>Worn ' + (l.length === 1 ? 'once' : l.length + ' times') + '</b><ul>' + l.slice(0, 5).map(function (w) { return '<li>' + esc(wearLine(w)) + '</li>'; }).join('') + '</ul></div>';
 }
 
 /* ---------- weather (Open-Meteo gets only your city) ---------- */
@@ -865,7 +891,7 @@ var ACT = {
   },
   wear: function (b) {
     var o = D.res.outfits[+b.dataset.i], date = D.rdate; b.disabled = true;
-    run('wearOutfit', { ids: o.ids, date: date, event: D.rname, details: D.rdetails }).then(function (w) { S.wears.push(w); o.done = date; redo(); toast('Saved. It will not come back until ' + nice(freeOn(date, S.settings.months))); }, function (e) { b.disabled = false; toast(msg(e)); });
+    run('wearOutfit', { ids: o.ids, date: date, event: D.rname, details: D.rdetails }).then(function (w) { S.wears.push(w); o.done = date; o.wid = w.id; redo(); toast('Saved. It will not come back until ' + nice(freeOn(date, S.settings.months))); }, function (e) { b.disabled = false; toast(msg(e)); });
   },
   onme: function (b) { dressMe(+b.dataset.i); },
   again: function (b) { dressMe(+b.dataset.i, true); },
@@ -930,7 +956,10 @@ document.addEventListener('change', function (ev) {
     }, function (e) { toast(msg(e)); });
     t.value = '';
   }
-  if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
+  if (t.id === 'mon') {
+    var want = Number(t.value);
+    save({ months: want }, 'Outfits now rest ' + months(want)).then(function () { if (S && S.settings.months > want) toast('Your Google script still has the old 3-month minimum. Put the new Code.gs in first'); });
+  }
   if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
   if (t.id === 'strict') save({ strict: t.checked }, t.checked ? 'Shirts and jackets rest too' : 'Only full outfits rest');
   if (t.id === 'e_type' && S.types[t.value]) { $('e_dress').value = S.types[t.value].dress; $('e_warm').value = S.types[t.value].warm; }
