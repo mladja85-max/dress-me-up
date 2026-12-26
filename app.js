@@ -63,6 +63,8 @@ function head(t) { return '<div class="head"><h2>' + esc(t) + '</h2><button clas
 function shut() { if ($('dlg').open) $('dlg').close(); }
 
 var ICON = {
+  plus: 'M12 5v14M5 12h14',
+  own: 'M12 21s7-6.200 7-11.500a7 7 0 1 0-14 0C5 14.800 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
   dress: 'M12 9V7.500a2.200 2.200 0 1 1 2.200-2.200M12 9l8.600 6.300c1.200.9.600 2.700-.9 2.700H4.300c-1.500 0-2.100-1.800-.9-2.700z',
   closet: 'M5 3h14a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM12 3v17M9.500 11v2M14.500 11v2M7 20v2M17 20v2',
   worn: 'M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
@@ -96,14 +98,24 @@ function draw() {
 }
 function has(slot) { return S.items.some(function (i) { return i.slot === slot && i.status === 'ready'; }); }
 
+/* Your own events. Each borrows the rules of a built-in one, and its name goes to the AI stylist. Kept on this device. */
+var MINE = 'dress-me-up-events', STYLES = [['casual', 'Relaxed: jeans, T-shirt, sneakers'], ['party', 'Smart casual: nice shirt, neat pants'], ['church', 'Dressy: dress shirt, maybe a jacket'], ['gala', 'Formal: suit']];
+function mine() { try { var l = JSON.parse(kept(MINE) || '[]'); return Array.isArray(l) ? l.filter(function (e) { return e && e.name && e.base; }) : []; } catch (e) { return []; } }
+function events() { return S.events.concat(mine()); }
+function eventSheet() {
+  open_(head('Add your own event') + '<label for="v_name">What is it?</label><input id="v_name" maxlength="30" placeholder="Bowling" autocomplete="off"><label for="v_base">How do people dress there?</label><select id="v_base">' +
+    STYLES.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</select><button class="btn" style="margin-top:20px" data-do="addevent">Add event</button>');
+  $('v_name').focus();
+}
 function vDress() {
   var h = '<h1>Where are you going?</h1>';
   if (!has('top') || !has('bottom')) {
     return h + '<div class="note">Your closet needs at least one top and one pair of pants before the app can dress you. The more you add, the longer it goes without repeating.' + (S.items.some(function (i) { return i.status === 'sort'; }) ? ' Some of your photos are still waiting to be sorted.' : '') + '</div><button class="btn" data-tab="closet">Add clothes</button>';
   }
-  h = '<div class="split"><section>' + h + '<div class="events">' + S.events.map(function (e) { return '<button data-do="event" data-v="' + e.id + '" aria-pressed="' + (D.event === e.id) + '">' + (ICON[e.id] ? ic(e.id) : '') + esc(e.name) + '</button>'; }).join('') + '</div>' +
+  h = '<div class="split"><section>' + h + '<div class="events">' + events().map(function (e) { return '<button data-do="event" data-v="' + e.id + '" aria-pressed="' + (D.event === e.id) + '">' + ic(ICON[e.id] ? e.id : 'own') + '<span>' + esc(e.name) + '</span></button>'; }).join('') + '<button class="own" data-do="newevent">' + ic('plus') + '<span>Something else</span></button></div>' +
+    (mine().some(function (e) { return e.id === D.event; }) ? '<button class="link" data-do="dropevent">Remove this event</button>' : '') +
     '<div class="row"><div><label for="d1">Date</label><input type="date" id="d1" value="' + D.date + '"></div>' +
-    '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoor, evening" value="' + esc(D.details) + '"></div></div>' +
+    '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoors" value="' + esc(D.details) + '"></div></div>' +
     '<button class="btn" style="margin:18px 0 24px" data-do="go"' + (D.busy ? ' disabled' : '') + '>' + (D.busy ? 'Going through your closet' : 'Dress me') + '</button></section><div id="res">' + vRes() + '</div></div>';
   return h;
 }
@@ -489,13 +501,13 @@ function sortAll() {
 
 /* ---------- actions ---------- */
 function ask(fresh) {
-  var e = S.events.filter(function (x) { return x.id === D.event; })[0];
+  var e = events().filter(function (x) { return x.id === D.event; })[0];
   if (!e) return toast('Pick an event first');
   if (!D.date) return toast('Pick a date first');
   if (fresh) D.shown = [];
   D.busy = true; draw();
   var date = D.date;
-  var req = { event: D.event, date: date, details: D.details, shown: D.shown.slice() };
+  var req = { event: e.base || e.id, date: date, details: e.base ? 'The event is ' + e.name + '. ' + D.details : D.details, shown: D.shown.slice() };
   forecast(date).then(function (w) { req.weather = w; req.ask = true; return run('suggest', req); }).then(function (r) {
     if (!r.ask) return r;
     req.ask = false; req.order = r.ask.order;
@@ -535,6 +547,14 @@ var ACT = {
   },
   leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
   event: function (b) { D.event = b.dataset.v; draw(); },
+  newevent: eventSheet,
+  addevent: function () {
+    var n = $('v_name').value.trim().replace(/\s+/g, ' '), l = mine(); if (!n) return toast('Type a name first');
+    var old = events().filter(function (e) { return e.name.toLowerCase() === n.toLowerCase(); })[0];
+    if (!old) { old = { id: 'my-' + newId(), name: n, base: $('v_base').value }; if (!keep(MINE, JSON.stringify(l.concat(old)))) return toast('This browser cannot save your event'); }
+    D.event = old.id; shut(); draw();
+  },
+  dropevent: function () { keep(MINE, JSON.stringify(mine().filter(function (e) { return e.id !== D.event; }))); D.event = ''; draw(); },
   go: function () { ask(true); },
   more: function () { ask(false); },
   swap: function (b) { swapSheet(+b.dataset.i, b.dataset.v); },
