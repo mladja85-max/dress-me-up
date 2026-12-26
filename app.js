@@ -215,7 +215,7 @@ function vMe() {
 function editSheet(id) {
   var i = item(id), last = S.wears.filter(function (w) { return w.date <= today() && w.pieces.some(function (p) { return p.id === id; }); }).map(function (w) { return w.date; }).sort().pop();
   open_(head(i.name) + '<img class="photo" id="bigpic" alt="' + esc(i.name) + '" src="' + src(id) + '"><p class="soft" style="margin-top:8px">' + (last ? 'Last worn ' + esc(nice(last)) + '.' : 'Not worn yet.') + '</p>' +
-    '<label class="btn small filebtn' + (bad[id] ? '' : ' quiet') + '" style="margin-bottom:10px">Replace photo<input type="file" id="newphoto" data-v="' + id + '" accept="image/*"></label>' +
+    newPhoto(id, !!bad[id]) +
     (bad[id] ? '<button class="link" data-do="fine" data-v="' + id + '">This photo is fine</button>' : '') +
     (i.status === 'sort' ? '' : '<button class="btn quiet small" data-do="wash" data-v="' + id + '">' + (i.status === 'laundry' ? 'Back from the wash' : 'Put in the wash') + '</button>') +
     '<label for="e_type">What is it?</label><select id="e_type">' + opts(Object.keys(S.types), i.type, i.type ? undefined : 'Choose') + '</select>' +
@@ -328,27 +328,53 @@ function whole(x, w, h) {
   for (var r = 0; r < 24; r++) for (var c = 0; c < 12; c++) if (d[(Math.floor((r + .5) / 24 * h) * w + Math.floor((c + .5) / 12 * w)) * 4 + 3] < 250) return false;
   return true;
 }
-function paint(im, max, file) {
-  var iw = im.naturalWidth, ih = im.naturalHeight, k = Math.min(1, max / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k)), tries = 0;
-  var clear = file && /png|webp|gif|svg|avif/i.test(file.type || ''); /* these may be see-through on purpose */
-  function put(from) {
-    var c = document.createElement('canvas'); c.width = w; c.height = h;
-    var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(from, 0, 0, w, h);
-    if (!clear && !whole(x, w, h)) return null;
-    x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); return c;
+/* which way the camera was held: 90, 180, 270 or 0, from the notes inside a JPEG */
+function turned(b) {
+  var v = new DataView(b), p = 2; if (b.byteLength < 64 || v.getUint16(0) !== 0xFFD8) return 0;
+  while (p + 12 < Math.min(b.byteLength, 200000)) {
+    var m = v.getUint16(p), n = v.getUint16(p + 2); if ((m & 0xFF00) !== 0xFF00) return 0;
+    if (m === 0xFFE1 && v.getUint32(p + 4) === 0x45786966) {
+      var t = p + 10, le = v.getUint16(t) === 0x4949, d = t + v.getUint32(t + 4, le), c = v.getUint16(d, le);
+      for (var k = 0; k < c; k++) if (v.getUint16(d + 2 + k * 12, le) === 0x0112) return { 3: 180, 6: 90, 8: 270 }[v.getUint16(d + 10 + k * 12, le)] || 0;
+      return 0;
+    }
+    p += 2 + n;
   }
-  function go() {
-    return (im.decode ? im.decode().catch(function () {}) : Promise.resolve()).then(function () {
-      var c = put(im); if (c) return c;
-      /* a second way of opening it, then wait and try again */
-      return (file && window.createImageBitmap ? createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (b) { var c = put(b); b.close(); return c; }, function () { return null; }) : Promise.resolve(null)).then(function (c) {
-        if (c) return c;
-        if (++tries > 4) throw new Error('A photo did not open completely.');
-        return new Promise(function (ok) { setTimeout(ok, 500 * tries); }).then(go);
+  return 0;
+}
+/* Opens a photo in up to five different ways until every part of it is there. What each way brings is kept, so two halves can make a whole. */
+function paint(im, max, file, buf) {
+  var iw = im.naturalWidth, ih = im.naturalHeight, k = Math.min(1, max / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+  var clear = file && /png|webp|gif|svg|avif/i.test(file.type || ''); /* these may be see-through on purpose */
+  var c = document.createElement('canvas'); c.width = w; c.height = h;
+  var x = c.getContext('2d', { willReadFrequently: true });
+  function bitmap(o) { return file && window.createImageBitmap ? createImageBitmap(file, o).then(function (b) { x.drawImage(b, 0, 0, w, h); b.close(); }) : null; }
+  var ways = [
+    function () { x.drawImage(im, 0, 0, w, h); },
+    function () { return bitmap({ imageOrientation: 'from-image' }); },
+    function () { return bitmap({ imageOrientation: 'from-image', resizeWidth: w, resizeHeight: h, resizeQuality: 'high' }); },
+    function () { for (var y = 0; y < ih; y += 512) { var n = Math.min(512, ih - y); x.drawImage(im, 0, y, iw, n, 0, y * k, w, n * k + .5); } }, /* full size, strip by strip */
+    function () {
+      if (!buf || !window.ImageDecoder || !file.type) return null;
+      return new ImageDecoder({ data: buf.slice(0), type: file.type }).decode().then(function (r) {
+        var f = r.image, a = (f.displayWidth > f.displayHeight) !== (iw > ih) ? turned(buf) : 0;
+        x.save(); x.translate(w / 2, h / 2); x.rotate(a * Math.PI / 180); if (a === 90 || a === 270) x.drawImage(f, -h / 2, -w / 2, h, w); else x.drawImage(f, -w / 2, -h / 2, w, h); x.restore(); f.close();
       });
-    });
+    },
+    function () { return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { x.drawImage(im, 0, 0, w, h); }); }
+  ], n = 0;
+  function done() { x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); return c; }
+  function go() {
+    if (n >= ways.length) throw new Error('This photo did not open completely.' + (buf ? ' (' + about(file, buf, iw, ih) + ')' : ''));
+    var f = ways[n++];
+    return (im.decode ? im.decode().catch(function () {}) : Promise.resolve()).then(f).catch(function () {}).then(function () { return clear || whole(x, w, h) ? done() : go(); });
   }
   return go();
+}
+/* a few facts for finding the cause: size, dimensions, and whether the file has its proper ending */
+function about(file, buf, iw, ih) {
+  var b = new Uint8Array(buf), e = b.length - 1; while (e > 1 && b[e] === 0) e--;
+  return (file.type || 'unknown type').replace('image/', '') + ', ' + (b.length / 1e6).toFixed(1) + ' MB, ' + iw + '\u00D7' + ih + (/jpe?g/i.test(file.type || '') ? (b[e] === 0xD9 && b[e - 1] === 0xFF ? ', file complete' : ', file cut short') : '');
 }
 function jpeg(c, max, q) {
   var k = Math.min(1, max / Math.max(c.width, c.height)), o = c;
@@ -359,12 +385,16 @@ function jpeg(c, max, q) {
 function fit(c, max) { var q = .82, r = jpeg(c, max, q); while (r.d.length > 350000) { max = max * .85; q = Math.max(.6, q - .05); r = jpeg(c, max, q); } return r; }
 var opening = Promise.resolve(); /* big photos are opened one at a time, so the phone does not run out of memory */
 function shrink(file) {
-  var u = URL.createObjectURL(file);
-  var job = opening.then(function () { return load(u).catch(function (e) { e.dead = true; throw e; }); }).then(function (im) { return paint(im, 1000, file); }).then(function (c) {
+  var u = '';
+  /* read all of the file first, instead of letting the picture load it bit by bit from the gallery */
+  var job = opening.then(function () { return file.arrayBuffer().catch(function () { throw new Error('The gallery did not hand over this photo. If it is only in the cloud, open it once in Google Photos first.'); }); }).then(function (buf) {
+    var f = new Blob([buf], { type: file.type }); u = URL.createObjectURL(f);
+    return load(u).catch(function (e) { e.dead = true; throw e; }).then(function (im) { return paint(im, 1000, f, buf); });
+  }).then(function (c) {
     var t = jpeg(c, 300, .72); if (t.d.length > 45000) t.d = jpeg(c, 240, .5).d;
     return { photo: fit(c, 1000).d, thumb: t.d, color: mainColor(t.c), today: today() };
   });
-  opening = job.catch(function () {}).then(function () { URL.revokeObjectURL(u); });
+  opening = job.catch(function () {}).then(function () { if (u) URL.revokeObjectURL(u); });
   return job;
 }
 
@@ -388,6 +418,20 @@ function inspect() {
 function swapIn(id, f, retag) {
   var o = item(id); if (!o) return null;
   return { id: id, f: f, again: false, old: { retag: retag, set: o.set, wash: o.status === 'laundry', tags: { type: o.type, name: o.name, color: o.color, color2: o.color2, pattern: o.pattern, dress: o.dress, warm: o.warm } } };
+}
+/* three ways to give a piece a new photo. "Files" goes around the Google Photos picker and takes the file straight from the phone. */
+function newPhoto(id, all) {
+  return '<div class="row" style="margin-bottom:10px"><button class="btn small" data-do="retake" data-v="' + id + '">' + ic('cam') + 'Take photo</button><label class="btn small quiet filebtn">' + ic('pics') + 'From gallery<input type="file" class="newphoto" data-v="' + id + '" accept="image/*" aria-label="Choose a photo from your gallery"></label></div>' +
+    (all ? '<label class="btn small quiet filebtn" style="margin-bottom:10px">From phone files<input type="file" class="newphoto" data-v="' + id + '" accept="image/*,application/pdf" aria-label="Choose a photo from the files on this phone"></label>' : '');
+}
+function stuck(x) {
+  var o = item(x.id); if (!o) return;
+  open_(head(o.name) + '<div class="note bad" style="background:var(--well)">' + esc(failWhy) + '</div><p>Nothing was changed. Taking a new photo here is the surest way. You can also try the same picture from your phone files.</p>' + newPhoto(x.id, true));
+}
+function replace(id, f) {
+  var nx = swapIn(id, f, !!bad[id]); shut(); if (!nx) return;
+  failed.forEach(function (x) { if (x.id === id) store('readwrite', function (s) { return s.delete(id); }); });
+  failed = failed.filter(function (x) { return x.id !== id; }); toast('Saving the new photo'); enqueue([nx], true);
 }
 function heal() {
   if (up) return toast('Wait until the photos are added');
@@ -439,11 +483,11 @@ function store(mode, fn) {
   return box.then(function (db) { return new Promise(function (ok, no) { var t = db.transaction('photos', mode), r = fn(t.objectStore('photos')); t.oncomplete = function () { ok(r && r.result); }; t.onerror = t.onabort = function () { no(t.error); }; }); }).catch(function () { return null; });
 }
 function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(7))).map(function (b) { return (b + 256).toString(16).slice(1); }).join('').slice(0, 13); }
-var line = [], going = 0, tally = { ok: 0, warn: '' };
+var line = [], going = 0, tally = { ok: 0, warn: '', fixed: 0 };
 function addFiles(files) { enqueue([].slice.call(files).map(function (f) { return { id: newId(), f: f, again: false }; }), true); }
 function enqueue(list, save) {
   if (!list.length) return;
-  if (!up) { up = { total: 0, done: 0, verb: 'Adding' }; tally = { ok: 0, warn: '' }; }
+  if (!up) { up = { total: 0, done: 0, verb: 'Adding' }; tally = { ok: 0, warn: '', fixed: 0 }; }
   up.total += list.length;
   list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false, old: x.old }); }); line.push(x); });
   refresh(); pump();
@@ -454,7 +498,8 @@ function pump() {
   while (going < 2 && line.length) { going++; upload(line.shift()).then(function () { going--; if (up) up.done++; refresh(); pump(); }); }
   if (!going && !line.length && up) {
     up = null; if (S && !$('dlg').open && !shot && tab !== 'me') draw();
-    toast(tally.warn ? 'Added ' + tally.ok + ', but not all are sorted. ' + tally.warn : 'Added ' + tally.ok + (tally.ok === 1 ? ' piece' : ' pieces') + (S && S.settings.hasKey && tally.ok ? ' and sorted' : ''));
+    if (!tally.ok && failed.length) { if (failed.length === 1 && failed[0].old && S && !shot) stuck(failed[0]); else toast('Not added. ' + failWhy); return; }
+    toast(tally.fixed && tally.fixed === tally.ok ? 'Photo replaced' + (tally.ok > 1 ? ' on ' + tally.ok + ' pieces' : '') : tally.warn ? 'Added ' + tally.ok + ', but not all are sorted. ' + tally.warn : 'Added ' + tally.ok + (tally.ok === 1 ? ' piece' : ' pieces') + (S && S.settings.hasKey && tally.ok ? ' and sorted' : ''));
   }
 }
 function upload(x) {
@@ -470,7 +515,7 @@ function upload(x) {
       return o && (o.set || o.wash) ? run('saveItem', { id: x.id, set: o.set, status: o.wash ? 'laundry' : 'ready' }) : r.item;
     }).then(function (n) {
       if (item(n.id)) S.items = S.items.map(function (y) { return y.id === n.id ? n : y; }); else S.items.push(n);
-      thumbs[n.id] = p.thumb; seen[n.id] = 1; delete bad[n.id]; tally.ok++;
+      thumbs[n.id] = p.thumb; seen[n.id] = 1; delete bad[n.id]; tally.ok++; if (o) tally.fixed++;
       return store('readwrite', function (s) { return s.delete(x.id); });
     });
   }).catch(function (e) { failed.push(x); failWhy = msg(e); if (x.dead) return store('readwrite', function (s) { return s.delete(x.id); }); });
@@ -487,16 +532,16 @@ function openLens(id) {
   if (id) v.deviceId = { exact: id }; else v.facingMode = { ideal: 'environment' };
   return navigator.mediaDevices.getUserMedia({ audio: false, video: v });
 }
-function camera() {
+function camera(one) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('This browser has no camera access. Use From gallery');
   var id = kept(LENS);
   openLens(id).catch(function (e) { if (!id || e.name === 'NotAllowedError') throw e; keep(LENS, ''); return openLens(''); }).then(function (st) {
     var el = document.createElement('div'); el.className = 'cam'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Camera');
-    el.innerHTML = '<video autoplay playsinline muted></video><div class="flash"></div><div class="camtop"><b id="cn">One piece per photo</b><button data-do="camdone">Done</button></div>' +
+    el.innerHTML = '<video autoplay playsinline muted></video><div class="flash"></div><div class="camtop"><b id="cn">' + (one && item(one) ? esc(item(one).name) : 'One piece per photo') + '</b><button data-do="camdone">' + (one ? 'Cancel' : 'Done') + '</button></div>' +
       '<div class="camzoom"><div class="zoom" hidden><button data-do="zoomout" aria-label="Zoom out">\u2212</button><output id="zv" aria-live="polite"></output><button data-do="zoomin" aria-label="Zoom in">+</button></div><button class="lens" data-do="lens" hidden></button></div>' +
       '<div class="cambot"><button class="last" data-do="camundo" aria-label="Remove the last photo" hidden></button><button class="shutter" data-do="snap" aria-label="Take photo"></button><i></i></div>';
-    document.body.appendChild(el);
-    shot = { st: null, el: el, v: el.querySelector('video'), n: 0, hold: null, awake: null, wait: false, lenses: [], zoom: null };
+    $('toast').hidden = true; document.body.appendChild(el);
+    shot = { one: one, st: null, el: el, v: el.querySelector('video'), n: 0, hold: null, awake: null, wait: false, lenses: [], zoom: null };
     show(st);
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (shot) shot.awake = w; else w.release(); }, function () {});
     /* the back lenses, once the camera is allowed. The widest one is only named on some phones, so the button goes through all of them. */
@@ -549,7 +594,7 @@ function snap() {
   cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
   var fl = c.el.querySelector('.flash'); fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on'); if (navigator.vibrate) navigator.vibrate(25);
   cv.toBlob(function (b) {
-    c.wait = false; if (!b) return; if (shot !== c) return addFiles([b]);
+    c.wait = false; if (!b) return; if (c.one) { if (shot === c) camDone(); return replace(c.one, b); } if (shot !== c) return addFiles([b]);
     commit(); c.n++; c.hold = { f: b, url: URL.createObjectURL(b) }; count();
   }, 'image/jpeg', .88);
 }
@@ -654,7 +699,7 @@ var ACT = {
   filter: function (b) { filter = b.dataset.v; var x = document.querySelector('.chips').scrollLeft; draw(); document.querySelector('.chips').scrollLeft = x; },
   retry: function () { var l = failed; failed = []; failWhy = ''; enqueue(l, false); },
   forget: function () { failed.forEach(function (x) { store('readwrite', function (s) { return s.delete(x.id); }); }); failed = []; draw(); },
-  camera: camera, snap: snap, camdone: camDone,
+  camera: function () { camera(''); }, retake: function (b) { shut(); camera(b.dataset.v); }, snap: snap, camdone: camDone,
   zoomout: function () { zoomTo(shot.zoom.now / 1.25); }, zoomin: function () { zoomTo(shot.zoom.now * 1.25); },
   lens: function () { var l = shot.lenses.map(function (x) { return x.deviceId; }); useLens(l[(l.indexOf(lensNow()) + 1) % l.length]); },
   camundo: function () { URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
@@ -693,7 +738,7 @@ document.addEventListener('click', function (ev) {
 document.addEventListener('input', function (ev) { if (ev.target.id === 'd1') D.date = ev.target.value; if (ev.target.id === 'd2') D.details = ev.target.value; });
 document.addEventListener('change', function (ev) {
   var t = ev.target;
-  if (t.id === 'newphoto' && t.files[0]) { var nx = swapIn(t.dataset.v, t.files[0], !!bad[t.dataset.v]); shut(); if (nx) { failed = failed.filter(function (x) { return x.id !== nx.id; }); enqueue([nx], true); } }
+  if (t.classList.contains('newphoto') && t.files[0]) replace(t.dataset.v, t.files[0]);
   if (t.id === 'files') { addFiles(t.files); t.value = ''; }
   if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
   if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
