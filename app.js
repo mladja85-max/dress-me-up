@@ -1,0 +1,597 @@
+/* Dress Me Up. This file holds nothing personal: the app link and secret code are kept only on your own devices. */
+var S = null, thumbs = {}, tab = 'dress', filter = 'all', up = null;
+var D = { event: '', date: today(), details: '', res: null, shown: [], busy: false };
+var $ = function (id) { return document.getElementById(id); };
+
+/* ---------- your private connection ---------- */
+var LINK = 'dress-me-up-link', CODE = 'dress-me-up-code', installer = null;
+function keep(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); return true; } catch (e) { return false; } }
+function kept(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+var link = kept(LINK), code = kept(CODE);
+function goodLink(u) { return /^https:\/\/script\.google\.com\/macros\/(u\/\d+\/)?s\/[\w-]+\/exec$/.test(u); }
+function goodCode(c) { return /^[0-9a-f]{64}$/.test(c); }
+/* a device link carries both after the #, which browsers never send to any server */
+function readDevice(t) {
+  var m = /#c=([\w-]+)/.exec(t); if (!m) return null;
+  try { var a = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).split('|'); return goodLink(a[0]) && goodCode(a[1]) ? a : null; } catch (e) { return null; }
+}
+function deviceLink() { return location.origin + location.pathname + '#c=' + btoa(link + '|' + code).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+
+function send(fn, args, tries) {
+  return fetch(link, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: code, fn: fn, args: args }) }).then(function (r) { return r.text(); }).then(function (t) {
+    try { return JSON.parse(t); } catch (e) { throw new Error('PAGE'); }
+  }).catch(function (e) {
+    /* only questions are asked again; anything that saves is not, so nothing is saved twice */
+    if (tries > 0 && /^(boot|get)/.test(fn)) return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return send(fn, args, tries - 1); });
+    throw new Error(e.message === 'PAGE' ? 'Your Google script did not answer. Check that it is deployed with access set to Anyone.' : 'No connection to your closet. Check your internet and try again.');
+  });
+}
+function run(fn) {
+  return send(fn, [].slice.call(arguments, 1), 2).then(function (j) {
+    if (j.e === 'CODE') { code = ''; keep(CODE, ''); lock('That code is not right, or it was changed. Paste the current one.'); throw new Error('This device needs the secret code.'); }
+    if (j.e) throw new Error(j.e);
+    return j.v;
+  });
+}
+function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function today() { return ymd(new Date()); }
+function utc(s) { var a = s.split('-'); return Date.UTC(a[0], a[1] - 1, a[2]); }
+function days(a, b) { return Math.round((utc(b) - utc(a)) / 864e5); }
+function nice(s) { var a = s.split('-'); return new Date(a[0], a[1] - 1, a[2]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: a[0] === today().slice(0, 4) ? undefined : 'numeric' }); }
+/* first day an outfit may come back: the day after the full rest period */
+function freeOn(s, m) {
+  var a = s.split('-').map(Number), i = a[0] * 12 + a[1] - 1 + m, y = Math.floor(i / 12), mo = i % 12;
+  var last = new Date(y, mo + 1, 0).getDate();
+  return ymd(new Date(y, mo, Math.min(a[2], last) + 1));
+}
+function item(id) { return S.items.filter(function (x) { return x.id === id; })[0]; }
+function src(id) { return thumbs[id] ? 'data:image/jpeg;base64,' + thumbs[id] : ''; }
+function pic(id, alt) { return src(id) ? '<img alt="' + esc(alt || '') + '" src="' + src(id) + '">' : ''; }
+function msg(e) {
+  var t = (e && e.message) || String(e);
+  t = t.replace(/^(Error|Exception):\s*/, '');
+  if (t.indexOf('REPEAT|') === 0) return 'You wore this combination on ' + nice(t.slice(7)) + '. It has to rest ' + S.settings.months + ' months. Swap the top or the pants.';
+  return t;
+}
+var tt;
+function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(function () { $('toast').hidden = true; }, 4500); }
+function opts(list, cur, blank) { return (blank !== undefined ? '<option value="">' + esc(blank) + '</option>' : '') + list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
+function open_(html) { $('sheet').innerHTML = html; if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; }
+function head(t) { return '<div class="head"><h2>' + esc(t) + '</h2><button class="close" data-do="close">Close</button></div>'; }
+function shut() { if ($('dlg').open) $('dlg').close(); }
+
+var ICON = {
+  dress: 'M12 9V7.500a2.200 2.200 0 1 1 2.200-2.200M12 9l8.600 6.300c1.200.9.600 2.700-.9 2.700H4.300c-1.500 0-2.100-1.800-.9-2.700z',
+  closet: 'M5 3h14a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM12 3v17M9.500 11v2M14.500 11v2M7 20v2M17 20v2',
+  worn: 'M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+  me: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20.500c.6-3.600 3.600-5.500 7.500-5.500s6.900 1.900 7.500 5.500',
+  church: 'M12 2v6M10 4h4M12 8l5 4v9H7v-9zM7 14l-4 2v5h4M17 14l4 2v5h-4M12 21v-4',
+  wedding: 'M9 20a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM15 20a5.500 5.500 0 1 0-3-10M7 4h4l1 2-3 3-3-3z',
+  gala: 'M12 3l2.200 6.300L21 12l-6.800 2.700L12 21l-2.200-6.300L3 12l6.800-2.700z',
+  sport: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8l3.800 2.800-1.400 4.400H9.600l-1.400-4.400zM12 3v5M20.500 10l-4.700.8M17.300 19l-2.900-3.800M6.700 19l2.900-3.800M3.500 10l4.700.8',
+  work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18',
+  dinner: 'M7 3h10l-.6 6a4.400 4.400 0 0 1-8.800 0zM12 13.500V21M8.500 21h7M7.400 8h9.200',
+  party: 'M4 20l4.500-12L16 15.500zM14 4c1.500 1.500 1.500 3 0 4.500M20 10c-1.500-1-3-1-4.500.5M19 4l.01 0M20 15l.01 0M10 3l.01 0',
+  theater: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z',
+  casual: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  funeral: 'M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 6c0-4 5-3.500 4.500 0 3.500.5 2.500 5-1.500 4.500M12 6c0-4-5-3.500-4.500 0-3.500.5-2.500 5 1.500 4.500M12 12v9M12 18c1-2.500 3-3 5-3',
+  top: 'M8.500 3L3 6l2 5 2.500-1V21h9V10l2.500 1 2-5-5.500-3a3.500 3.500 0 0 1-7 0z',
+  layer: 'M8 3L4 6 3 20h4l.5-7M16 3l4 3 1 14h-4l-.5-7M8 3l4 6 4-6zM7 13v8h10v-8M12 9v12',
+  bottom: 'M7 3h10l1.500 18H14l-2-11-2 11H5.500zM7 6h10',
+  cam: 'M4 8h3l1.500-2.500h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z',
+  pics: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 9l.01 0',
+  shoes: 'M3 8v9h18v-2c0-2-2-2.500-4.500-3L11 8c-1 1.500-3 2-5 1.500zM3 14h18M12 9.500l-1 1.500M14.500 11l-1 1.500'
+};
+function ic(n) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICON[n] + '"/></svg>'; }
+$('tabs').innerHTML = [['dress', 'Dress me'], ['closet', 'Closet'], ['worn', 'Worn'], ['me', 'Me']].map(function (t) { return '<button data-tab="' + t[0] + '">' + ic(t[0]) + t[1] + '</button>'; }).join('');
+function tile(id) { return '<i class="ph">' + pic(id) + '</i>'; }
+
+/* ---------- screens ---------- */
+function draw() {
+  $('nav').hidden = false; $('face').hidden = false; $('face').innerHTML = pic('me') || ic('me');
+  document.querySelectorAll('nav button').forEach(function (b) { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $('main').innerHTML = ({ dress: vDress, closet: vCloset, worn: vWorn, me: vMe })[tab]();
+}
+function has(slot) { return S.items.some(function (i) { return i.slot === slot && i.status === 'ready'; }); }
+
+function vDress() {
+  var h = '<h1>Where are you going?</h1>';
+  if (!has('top') || !has('bottom')) {
+    return h + '<div class="note">Your closet needs at least one top and one pair of pants before the app can dress you. The more you add, the longer it goes without repeating.' + (S.items.some(function (i) { return i.status === 'sort'; }) ? ' Some of your photos are still waiting to be sorted.' : '') + '</div><button class="btn" data-tab="closet">Add clothes</button>';
+  }
+  h = '<div class="split"><section>' + h + '<div class="events">' + S.events.map(function (e) { return '<button data-do="event" data-v="' + e.id + '" aria-pressed="' + (D.event === e.id) + '">' + (ICON[e.id] ? ic(e.id) : '') + esc(e.name) + '</button>'; }).join('') + '</div>' +
+    '<div class="row"><div><label for="d1">Date</label><input type="date" id="d1" value="' + D.date + '"></div>' +
+    '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoor, evening" value="' + esc(D.details) + '"></div></div>' +
+    '<button class="btn" style="margin:18px 0 24px" data-do="go"' + (D.busy ? ' disabled' : '') + '>' + (D.busy ? 'Going through your closet' : 'Dress me') + '</button></section><div id="res">' + vRes() + '</div></div>';
+  return h;
+}
+function vRes() {
+  if (D.busy) return '<div class="look wait"><div class="lay">' + ['m3', 'm3', 'm3', '', '', '', ''].map(function (c) { return '<div class="pc ' + c + '"><i class="ph"></i></div>'; }).join('') + '</div></div>';
+  var r = D.res; if (!r) return '';
+  var w = r.weather, h = '';
+  h += '<p class="soft">' + esc(nice(D.rdate)) + (w.real ? ', high ' + w.hi + '\u00B0, low ' + w.lo + '\u00B0' + (w.rain > 30 ? ', ' + w.rain + '% chance of rain' : '') : ', dressed for a typical high of ' + w.hi + '\u00B0 this time of year') + '</p>';
+  h += r.notes.map(function (n) { return '<div class="note">' + esc(n) + '</div>'; }).join('');
+  h += r.outfits.map(vLook).join('');
+  if (r.empty) h += '<div class="note">' + esc(r.empty) + '</div>';
+  if (r.outfits.length) h += '<button class="btn quiet" data-do="more"' + (D.busy ? ' disabled' : '') + '>Show different outfits</button>';
+  else if (D.shown.length) h += '<button class="btn quiet" data-do="go">Start over</button>';
+  return h;
+}
+function vLook(o, i) {
+  var big = 0, main = ['layer', 'top', 'bottom'];
+  var ps = o.ids.map(item).filter(Boolean);
+  ps.sort(function (a, b) { return rank(a) - rank(b); });
+  function rank(p) { var k = main.indexOf(p.slot); return k < 0 ? 9 : k; }
+  var n = ps.filter(function (p) { return rank(p) < 9; }).length;
+  var html = ps.map(function (p) {
+    var b = rank(p) < 9 && n === 2;
+    return '<button class="pc' + (rank(p) < 9 ? (b ? ' m2' : ' m3') : '') + '" data-do="swap" data-i="' + i + '" data-v="' + p.id + '" aria-label="Change ' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>';
+  }).join('');
+  return '<article class="look"><h2>Look ' + (i + 1) + '</h2>' + (o.image && !o.flat ? '<img class="onme" alt="You wearing this outfit" src="' + o.image + '">' : '<div class="lay">' + html + '</div>') +
+    '<p>' + esc(o.why) + '</p>' +
+    (o.done ? '<p><b>Saved for ' + esc(nice(o.done)) + '.</b> It rests until ' + esc(nice(freeOn(o.done, S.settings.months))) + '.</p>'
+      : '<div class="row"><button class="btn small" data-do="wear" data-i="' + i + '">Wear this</button>' +
+        (o.image ? '<button class="btn quiet small" data-do="flip" data-i="' + i + '">' + (o.flat ? 'Show on me' : 'Show pieces') + '</button>'
+          : '<button class="btn quiet small" data-do="onme" data-i="' + i + '"' + (o.making ? ' disabled' : '') + '>' + (o.making ? 'Dressing you' : 'See it on me') + '</button>') + '</div>' +
+        '<div style="display:flex;gap:22px;margin:6px 2px -6px"><button class="link" data-do="nope" data-i="' + i + '">Not for me</button>' +
+        (o.image ? '<button class="link" data-do="again" data-i="' + i + '"' + (o.making ? ' disabled' : '') + '>' + (o.making ? 'Making a new picture' : 'New picture') + '</button>' : '') + '</div>') + '</article>';
+}
+var GROUPS = [['top', 'Tops'], ['layer', 'Jackets and hoodies'], ['bottom', 'Pants'], ['shoes', 'Shoes'], ['coat', 'Coats'], ['socks', 'Socks'], ['belt', 'Belts'], ['tie', 'Ties'], ['hat', 'Hats'], ['extra', 'Accessories']];
+function pieceTile(i) {
+  return '<button class="pc' + (i.status === 'laundry' ? ' wash' : '') + '" data-do="edit" data-v="' + i.id + '" aria-label="' + esc(i.name) + '">' + tile(i.id) +
+    (i.status === 'laundry' ? '<b>In the wash</b>' : '') + '<span>' + esc(i.status === 'sort' ? 'Not sorted yet' : i.name) + '</span></button>';
+}
+function adders() {
+  return '<button class="btn" data-do="camera">' + ic('cam') + 'Take photos</button><label class="btn quiet filebtn">' + ic('pics') + 'From gallery<input type="file" id="files" accept="image/*" multiple aria-label="Choose photos from your gallery"></label>';
+}
+function vCloset() {
+  var k = S.settings.hasKey, n = S.items.length, wait = S.items.filter(function (i) { return i.status === 'sort'; });
+  var h = '<h1>' + (n ? n + (n === 1 ? ' piece' : ' pieces') + ' in your closet' : 'Let\'s fill your closet') + '</h1>';
+  if (up) h += '<div class="panel"><p id="upt">' + up.verb + ' ' + Math.min(up.total, up.done + 1) + ' of ' + up.total + '. Keep the app open.</p><progress max="' + up.total + '" value="' + up.done + '"></progress></div>';
+  if (n) h += '<div class="row addmore">' + adders() + '</div>';
+  else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. The app sorts them for you.</div><div class="two">' + adders() + '</div></div>';
+  if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
+  if (!up && !k) h += '<div class="note">Sorting is done by AI, and it is not on yet. You can add photos now. They will sort themselves as soon as you turn it on.<button class="btn small" style="margin-top:12px" data-tab="me">Turn on sorting</button></div>';
+  if (!n) return h;
+  if (!up && k && wait.length) h += '<button class="btn quiet" style="margin-bottom:18px" data-do="sortall">Sort ' + wait.length + (wait.length === 1 ? ' photo' : ' photos') + '</button>';
+  var secs = GROUPS.map(function (g) { return [g[0], g[1], S.items.filter(function (i) { return i.slot === g[0]; }).reverse()]; }).filter(function (g) { return g[2].length; });
+  if (!secs.some(function (g) { return g[0] === filter; })) filter = 'all';
+  if (secs.length > 1) h += '<div class="chips"><button data-do="filter" data-v="all" aria-pressed="' + (filter === 'all') + '">All</button>' + secs.map(function (g) { return '<button data-do="filter" data-v="' + g[0] + '" aria-pressed="' + (filter === g[0]) + '">' + g[1] + ' ' + g[2].length + '</button>'; }).join('') + '</div>';
+  if (wait.length && filter === 'all') secs.unshift(['', 'Waiting to be sorted', wait.slice().reverse()]);
+  return h + secs.filter(function (g) { return filter === 'all' || g[0] === filter; }).map(function (g) { return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(pieceTile).join('') + '</div></section>'; }).join('');
+}
+function vWorn() {
+  var h = '<h1>What you wore</h1>', m = S.settings.months, t = today();
+  if (!S.wears.length) return h + '<div class="note">Nothing here yet. When you tap Wear this on an outfit, it lands here and rests for ' + m + ' months before the app suggests it again.</div>';
+  return h + '<p class="soft">The tape shows how far each outfit is through its ' + m + '-month rest.</p><div class="cols">' +
+    S.wears.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (w) {
+      var f = freeOn(w.date, m), all = days(w.date, f), gone = days(w.date, t), left = days(t, f), pc = Math.max(0, Math.min(100, gone / all * 100));
+      return '<div class="worn"><div class="top"><span>' + esc(w.event || 'Outfit') + '</span><span>' + esc(nice(w.date)) + '</span></div>' + (w.details ? '<div class="soft">' + esc(w.details) + '</div>' : '') +
+        '<div class="pics">' + w.pieces.slice(0, 6).map(function (p) { return pic(p.id, p.type) || '<i></i>'; }).join('') + '</div>' +
+        '<div class="tapebox"><div class="tape" style="width:' + pc + '%"></div></div><div class="tapecap">' +
+        (gone < 0 ? 'Planned. ' : '') + (left <= 0 ? 'Rested. It can come back.' : 'Can come back ' + esc(nice(f)) + (gone >= 0 ? ', ' + left + (left === 1 ? ' day' : ' days') + ' to go' : '')) + '</div>' +
+        '<button class="link" data-do="unwear" data-v="' + w.id + '">I did not wear this</button></div>';
+    }).join('') + '</div>';
+}
+function vMe() {
+  var s = S.settings;
+  return '<h1>Me</h1><div class="cols"><div class="panel"><div class="me">' + (src('me') ? '<img alt="Your photo" src="' + src('me') + '">' : '<i>' + ic('me') + '</i>') + '<div><p>' + (s.hasMe ? 'This is the photo the app dresses.' : 'Add one full-length photo of yourself, facing the camera, head to shoes.') + '</p>' +
+    '<label class="btn quiet small filebtn">' + (s.hasMe ? 'Change photo' : 'Add my photo') + '<input type="file" id="mefile" accept="image/*"></label></div></div>' +
+    '<label for="look">What suits you</label><textarea id="look" rows="3" maxlength="600" placeholder="Medium skin, dark hair. I like navy, no yellow. Slim fit.">' + esc(s.look) + '</textarea><p class="soft" style="margin-top:6px">Used by the AI stylist.</p><button class="btn small" data-do="savelook">Save</button></div>' +
+    '<div class="panel"><h2>No repeats</h2><label for="mon">Rest an outfit for</label><select id="mon">' + [3, 4, 5, 6, 9, 12].map(function (n) { return '<option value="' + n + '"' + (s.months === n ? ' selected' : '') + '>' + n + ' months</option>'; }).join('') + '</select>' +
+    '<label class="check"><input type="checkbox" id="strict"' + (s.strict ? ' checked' : '') + '><span>Also rest every shirt, sweater and jacket on its own. Needs a big closet.</span></label></div>' +
+    '<div class="panel"><h2>Weather</h2><label for="city" style="margin-top:0">Your city</label><input id="city" placeholder="Fairfax, Virginia" value="' + esc(s.city) + '"><button class="btn small" style="margin-top:10px" data-do="savecity">Save city</button></div>' +
+    '<div class="panel"><h2>AI</h2><p>' + (s.hasKey ? 'On. The AI sorts your photos, picks outfits and shows them on you.' : 'Off. The app picks outfits with built-in style rules. Add a Google AI key to sort your photos, get smarter picks and see outfits on you.') + '</p>' +
+    '<p class="soft">With a key, your clothing photos and your own photo are sent to Google AI. Turn on billing for the key first: on the free plan Google may use what you send and people may review it.</p>' +
+    (s.hasKey ? '<button class="btn quiet small" data-do="nokey">Remove the key</button>' : '<label for="key">Google AI key</label><input id="key" type="password" autocomplete="off"><button class="btn small" style="margin-top:10px" data-do="savekey">Check and save key</button>') + '</div>' +
+    '<div class="panel"><h2>Devices</h2>' + (installer ? '<button class="btn" style="margin-bottom:14px" data-do="install">Install the app</button>' : '') +
+    '<p>To use the app on another phone or PC, copy your device link and open it there.</p><p class="soft">The link holds your secret code. Send it only to yourself.</p>' +
+    '<button class="btn quiet small" data-do="share">Copy device link</button><button class="link" data-do="leave">Disconnect this device</button></div></div>';
+}
+
+/* ---------- sheets ---------- */
+function editSheet(id) {
+  var i = item(id), last = S.wears.filter(function (w) { return w.date <= today() && w.pieces.some(function (p) { return p.id === id; }); }).map(function (w) { return w.date; }).sort().pop();
+  open_(head(i.name) + '<img class="photo" id="bigpic" alt="' + esc(i.name) + '" src="' + src(id) + '"><p class="soft" style="margin-top:8px">' + (last ? 'Last worn ' + esc(nice(last)) + '.' : 'Not worn yet.') + '</p>' +
+    (i.status === 'sort' ? '' : '<button class="btn quiet small" data-do="wash" data-v="' + id + '">' + (i.status === 'laundry' ? 'Back from the wash' : 'Put in the wash') + '</button>') +
+    '<label for="e_type">What is it?</label><select id="e_type">' + opts(Object.keys(S.types), i.type, i.type ? undefined : 'Choose') + '</select>' +
+    '<label for="e_name">Name</label><input id="e_name" maxlength="80" value="' + esc(i.name) + '">' +
+    '<div class="row"><div><label for="e_color">Main color</label><select id="e_color">' + opts(S.colors, i.color) + '</select></div><div><label for="e_color2">Second color</label><select id="e_color2">' + opts(S.colors, i.color2, 'None') + '</select></div></div>' +
+    '<label for="e_pattern">Pattern</label><select id="e_pattern">' + opts(S.patterns, i.pattern) + '</select>' +
+    '<div class="row"><div><label for="e_dress">Dressiness</label><select id="e_dress">' + ['Lounge or gym', 'Casual', 'Smart casual', 'Dressy', 'Formal'].map(function (t, k) { return '<option value="' + (k + 1) + '"' + (i.dress === k + 1 ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div>' +
+    '<div><label for="e_warm">Warmth</label><select id="e_warm">' + ['Light', 'Medium', 'Warm'].map(function (t, k) { return '<option value="' + (k + 1) + '"' + (i.warm === k + 1 ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></div></div>' +
+    '<label for="e_set">Suit name</label><input id="e_set" maxlength="80" placeholder="Navy suit" value="' + esc(i.set) + '"><p class="soft" style="margin-top:6px">Give the jacket and pants of one suit the same name, so they are worn together.</p>' +
+    '<button class="btn" data-do="saveitem" data-v="' + id + '">Save changes</button><button class="link" style="display:block;margin:8px auto 0" data-do="del" data-v="' + id + '">Delete this piece</button>');
+  run('getPhotos', [id]).then(function (r) { var p = $('bigpic'), b = r[id]; if (b && p && p.alt === i.name) p.src = 'data:image/jpeg;base64,' + b; }, function () {});
+}
+function swapSheet(i, id) {
+  var o = D.res.outfits[i], cur = item(id); if (o.done) return;
+  var list = S.items.filter(function (x) { return x.slot === cur.slot && x.id !== id && x.status === 'ready'; });
+  open_(head('Change ' + cur.name) + (list.length ? '<div class="grid">' + list.map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + '</span></button>'; }).join('') + '</div>' : '<p>You have nothing else like this ready.</p>') +
+    (['top', 'bottom'].indexOf(cur.slot) < 0 ? '<button class="btn quiet small" style="margin-top:14px" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : ''));
+}
+
+/* ---------- weather (Open-Meteo gets only your city) ---------- */
+function getJson(url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error('The weather service did not answer. Try again in a minute.'); return r.json(); }, function () { throw new Error('The weather service could not be reached.'); }); }
+var STATES = { va: 'virginia', md: 'maryland', dc: 'district of columbia', pa: 'pennsylvania', ny: 'new york', nj: 'new jersey', nc: 'north carolina', sc: 'south carolina', fl: 'florida', ga: 'georgia', ca: 'california', tx: 'texas', de: 'delaware', wv: 'west virginia' };
+function findCity(t) {
+  var a = t.split(','), reg = (a[1] || '').trim().toLowerCase().replace(/\./g, ''), want = STATES[reg] || reg;
+  return getJson('https://geocoding-api.open-meteo.com/v1/search?count=20&name=' + encodeURIComponent(a[0].trim())).then(function (j) {
+    var hit = (j.results || []).filter(function (h) { return !want || [h.admin1, h.country, h.country_code].some(function (x) { return String(x || '').toLowerCase().replace('washington, d.c.', 'district of columbia') === want; }); })[0];
+    if (!hit) throw new Error('Could not find that city. Try the city and full state name, like Fairfax, Virginia.');
+    return { city: hit.name + (hit.admin1 ? ', ' + hit.admin1 : ''), lat: hit.latitude, lon: hit.longitude };
+  });
+}
+function forecast(date) {
+  var s = S.settings; if (!s.lat) return Promise.resolve(null);
+  return getJson('https://api.open-meteo.com/v1/forecast?latitude=' + s.lat + '&longitude=' + s.lon + '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=auto&forecast_days=16').then(function (j) {
+    var i = j.daily.time.indexOf(date); if (i < 0 || j.daily.temperature_2m_max[i] === null) return null;
+    return { hi: j.daily.temperature_2m_max[i], lo: j.daily.temperature_2m_min[i], rain: j.daily.precipitation_probability_max[i] || 0 };
+  }).catch(function () { return null; });
+}
+
+/* ---------- Google AI (only with your key) ---------- */
+/* If Google retires one of these models, change its name here. */
+var TEXT_MODEL = 'gemini-3.8-flash', IMAGE_MODEL = 'gemini-nano-banana-2.1', KEY = '';
+function google_(body, key) {
+  body.store = false; /* tells Google not to keep the request */
+  return (key ? Promise.resolve(key) : KEY ? Promise.resolve(KEY) : run('getKey').then(function (k) { KEY = k; return k; })).then(function (k) {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k }, body: JSON.stringify(body) })
+      .catch(function () { throw new Error('Google AI could not be reached.'); });
+  }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      var m = (j.error && j.error.message) || (j.errors && j.errors[0] && j.errors[0].message) || '';
+      if (r.status === 401 || r.status === 403 || /api key/i.test(m)) throw new Error('Google did not accept the AI key. Check it under Me.');
+      if (r.status === 429) throw new Error('Google AI refused: the limit is reached or billing is off for this key.');
+      if (r.status >= 500) throw new Error('Google AI is busy right now.');
+      if (r.status !== 200) throw new Error('Google AI answered: ' + (m || 'error ' + r.status));
+      if (j.status && j.status !== 'completed') throw new Error('Google AI did not finish' + (m ? ': ' + m : '.'));
+      return j;
+    });
+  });
+}
+function blocks(j, kind) {
+  var out = [];
+  (j.steps || []).forEach(function (s) { if (s.type === 'model_output') (s.content || []).forEach(function (b) { if (b.type === kind) out.push(b); }); });
+  if (!out.length && kind === 'image' && j.output_image) out.push(j.output_image);
+  if (!out.length && kind === 'text' && j.output_text) out.push({ text: j.output_text });
+  return out;
+}
+function txt(t) { return { type: 'text', text: t }; }
+function img(b) { return { type: 'image', mime_type: 'image/jpeg', data: b }; }
+function shape(p) { return { type: 'object', properties: p, required: Object.keys(p), additionalProperties: false }; }
+function askAI(text, schema, photo) {
+  return google_({ model: TEXT_MODEL, input: (photo ? [img(photo)] : []).concat(txt(text)), response_format: { type: 'text', mime_type: 'application/json', schema: schema } }).then(function (j) {
+    try { return JSON.parse(blocks(j, 'text').map(function (b) { return b.text; }).join('')); } catch (e) { throw new Error('Google AI sent back an answer the app could not read.'); }
+  });
+}
+function tagPhoto(photo) {
+  var str = { type: 'string' };
+  return askAI('You catalog a man\'s wardrobe from photos. Describe the one main clothing item, ignoring the background, hanger or floor.\n' + 'type: the closest type. name: 2 to 5 plain words, such as "Navy striped tie". color: main color. color2: second color if clearly visible, else "none". dress: 1 lounge or gym, 2 casual, 3 smart casual, 4 dressy, 5 formal. warm: 1 light, 2 medium, 3 warm.',
+    shape({ type: { type: 'string', enum: Object.keys(S.types) }, name: str, color: { type: 'string', enum: S.colors }, color2: { type: 'string', enum: ['none'].concat(S.colors) }, pattern: { type: 'string', enum: S.patterns },
+      dress: { type: 'integer', enum: [1, 2, 3, 4, 5] }, warm: { type: 'integer', enum: [1, 2, 3] } }), photo);
+}
+function readLook(photo) {
+  return askAI('This is my own photo. In at most 45 plain words, note my skin tone and undertone, hair and beard color, contrast level and general build, then which clothing colors flatter that. Describe only what matters for choosing clothes. No compliments.', shape({ look: { type: 'string' } }), photo).then(function (j) { return String(j.look).slice(0, 600); });
+}
+/* A picture of you in these pieces. One already made is shown again for free. */
+function makeLook(ids, again) {
+  var key = ids.slice().sort().join('+'), list = ids.map(item).filter(function (o) { return o && o.slot !== 'extra'; });
+  return (again ? Promise.resolve({}) : run('getPhotos', ['look:' + key])).then(function (r) {
+    if (r['look:' + key]) return r['look:' + key];
+    return run('getPhotos', ['me'].concat(list.map(function (o) { return o.id; }))).then(function (ph) {
+      if (!ph.me) throw new Error('Add your photo under Me first.');
+      var input = [txt('Photo of the man to dress:'), img(ph.me)];
+      list.forEach(function (o, i) { if (ph[o.id]) input.push(txt('Clothing ' + (i + 1) + ', ' + o.type + ' (' + o.name + '):'), img(ph[o.id])); });
+      input.push(txt('Make one realistic full-length photo of this same man, standing and facing the camera, fully dressed in exactly these ' + list.length + ' pieces instead of what he wears now. ' +
+        'Keep his face, hair, beard, skin tone, age, height and body shape exactly as they are: do not slim, retouch or flatter him. Copy each piece faithfully: its color, pattern, fabric, buttons and logos. Normal, natural fit. ' +
+        (list.some(function (o) { return o.slot === 'coat' || o.slot === 'layer'; }) ? 'Wear jackets and coats open so the shirt shows. ' : '') +
+        'If no shoes are listed, use plain dark shoes. Add no other clothing or accessories. Plain light gray studio background, soft daylight, head to shoes in the frame.'));
+      return google_({ model: IMAGE_MODEL, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '1K' } });
+    }).then(function (j) {
+      var p = blocks(j, 'image').pop();
+      if (!p || !p.data) throw new Error('Google AI did not make a picture this time. Try again, or use a clearer full-length photo of yourself.');
+      return load('data:' + (p.mime_type || 'image/png') + ';base64,' + p.data).then(function (im) { return fit(im, 1100).d; });
+    }).then(function (d) { run('saveLook', key, d).catch(function () {}); return d; });
+  });
+}
+
+/* ---------- photos ---------- */
+function load(u) { return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = function () { no(new Error('One file was not a photo this phone can open.')); }; im.src = u; }); }
+function at(im, max, q) {
+  var k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+  var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+  return { c: c, d: c.toDataURL('image/jpeg', q).split(',')[1] };
+}
+/* shrinks until it fits the 8 cells a photo gets */
+function fit(im, max) { var q = .82, r = at(im, max, q); while (r.d.length > 350000) { max = max * .85; q = Math.max(.6, q - .05); r = at(im, max, q); } return r; }
+function shrink(file) {
+  var u = URL.createObjectURL(file);
+  return load(u).then(function (im) {
+    var t = at(im, 300, .72); if (t.d.length > 45000) t.d = at(im, 240, .5).d;
+    var r = { photo: fit(im, 1000).d, thumb: t.d, color: mainColor(t.c), today: today() };
+    URL.revokeObjectURL(u); return r;
+  }, function (e) { URL.revokeObjectURL(u); throw e; });
+}
+var RGB = { black: [25, 25, 27], charcoal: [62, 64, 69], gray: [140, 142, 146], white: [240, 240, 238], cream: [238, 228, 202], beige: [214, 196, 165], tan: [190, 150, 104], brown: [98, 64, 42], navy: [32, 42, 78], blue: [44, 92, 178], 'light blue': [158, 194, 226],
+  teal: [30, 125, 125], green: [44, 122, 66], olive: [104, 106, 62], yellow: [236, 200, 60], orange: [226, 122, 40], red: [194, 38, 40], burgundy: [108, 28, 44], pink: [232, 160, 178], purple: [104, 62, 140] };
+/* The main color: count the center of the photo, ignoring whatever color the edges (the background) have. */
+function mainColor(c) {
+  var w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, edge = [0, 0, 0], n = 0, x, y, k, i;
+  for (y = 0; y < h; y += 4) for (x = 0; x < w; x += 4) if (x < w * .06 || x > w * .94 || y < h * .06 || y > h * .94) { i = (y * w + x) * 4; for (k = 0; k < 3; k++) edge[k] += d[i + k]; n++; }
+  edge = edge.map(function (v) { return v / n; });
+  var cnt = {}, all = {};
+  for (y = Math.floor(h * .2); y < h * .8; y += 3) for (x = Math.floor(w * .2); x < w * .8; x += 3) {
+    i = (y * w + x) * 4; var best = '', bd = 1e9;
+    for (var name in RGB) { var q = RGB[name], v = 2 * Math.pow(d[i] - q[0], 2) + 4 * Math.pow(d[i + 1] - q[1], 2) + 3 * Math.pow(d[i + 2] - q[2], 2); if (v < bd) { bd = v; best = name; } }
+    all[best] = (all[best] || 0) + 1;
+    if (Math.abs(d[i] - edge[0]) + Math.abs(d[i + 1] - edge[1]) + Math.abs(d[i + 2] - edge[2]) > 45) cnt[best] = (cnt[best] || 0) + 1;
+  }
+  function sum(o) { return Object.keys(o).reduce(function (a, b) { return a + o[b]; }, 0); }
+  var use = sum(cnt) > sum(all) * .12 ? cnt : all;
+  return Object.keys(use).sort(function (a, b) { return use[b] - use[a]; })[0] || 'gray';
+}
+var failed = [], failWhy = '';
+/* works through a list two at a time, showing progress */
+function work(list, verb, each) {
+  var q = list.slice(); up = { total: q.length, done: 0, verb: verb }; draw();
+  function one() {
+    if (!q.length) return Promise.resolve();
+    return each(q.shift()).then(function () { up.done++; if (tab === 'closet' && !$('dlg').open) draw(); return one(); });
+  }
+  return Promise.all([one(), one()]).then(function () { up = null; if (!$('dlg').open) draw(); });
+}
+
+/* Photos waiting to upload are also kept on this device, so closing the app or losing signal does not lose them. */
+var box = null;
+function store(mode, fn) {
+  box = box || new Promise(function (ok, no) {
+    var r = indexedDB.open('dress-me-up', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('photos', { keyPath: 'id' }); };
+    r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); };
+  });
+  return box.then(function (db) { return new Promise(function (ok, no) { var t = db.transaction('photos', mode), r = fn(t.objectStore('photos')); t.oncomplete = function () { ok(r && r.result); }; t.onerror = t.onabort = function () { no(t.error); }; }); }).catch(function () { return null; });
+}
+function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(7))).map(function (b) { return (b + 256).toString(16).slice(1); }).join('').slice(0, 13); }
+var line = [], going = 0, tally = { ok: 0, warn: '' };
+function addFiles(files) { enqueue([].slice.call(files).map(function (f) { return { id: newId(), f: f, again: false }; }), true); }
+function enqueue(list, save) {
+  if (!list.length) return;
+  if (!up) { up = { total: 0, done: 0, verb: 'Adding' }; tally = { ok: 0, warn: '' }; }
+  up.total += list.length;
+  list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false }); }); line.push(x); });
+  refresh(); pump();
+}
+function refresh() { if (S && tab === 'closet' && !$('dlg').open && !shot) draw(); }
+function pump() {
+  if (up && up.verb !== 'Adding') return setTimeout(pump, 800);
+  while (going < 2 && line.length) { going++; upload(line.shift()).then(function () { going--; if (up) up.done++; refresh(); pump(); }); }
+  if (!going && !line.length && up) {
+    up = null; if (S && !$('dlg').open && !shot && tab !== 'me') draw();
+    toast(tally.warn ? 'Added ' + tally.ok + ', but not all are sorted. ' + tally.warn : 'Added ' + tally.ok + (tally.ok === 1 ? ' piece' : ' pieces') + (S && S.settings.hasKey && tally.ok ? ' and sorted' : ''));
+  }
+}
+function upload(x) {
+  return shrink(x.f).catch(function (e) { x.dead = true; throw e; }).then(function (p) {
+    p.id = x.id; p.again = x.again;
+    return (S.settings.hasKey ? tagPhoto(p.photo).then(function (t) { p.tags = t; }, function (e) { tally.warn = msg(e); }) : Promise.resolve()).then(function () {
+      x.again = true; store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: true }); });
+      return run('addItem', p);
+    }).then(function (r) {
+      if (!item(r.item.id)) S.items.push(r.item);
+      thumbs[r.item.id] = p.thumb; tally.ok++;
+      return store('readwrite', function (s) { return s.delete(x.id); });
+    });
+  }).catch(function (e) { failed.push(x); failWhy = msg(e); if (x.dead) return store('readwrite', function (s) { return s.delete(x.id); }); });
+}
+function resume() { store('readonly', function (s) { return s.getAll(); }).then(function (l) { if (l && l.length) enqueue(l, false); }); }
+addEventListener('beforeunload', function (e) { if (up || shot) e.preventDefault(); });
+
+/* ---------- camera: one tap, one photo, as many as you like ---------- */
+var shot = null;
+function camera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('This browser has no camera access. Use From gallery');
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }).then(function (st) {
+    var el = document.createElement('div'); el.className = 'cam'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Camera');
+    el.innerHTML = '<video autoplay playsinline muted></video><div class="flash"></div><div class="camtop"><b id="cn">One piece per photo</b><button data-do="camdone">Done</button></div><div class="cambot"><button class="last" data-do="camundo" aria-label="Remove the last photo" hidden></button><button class="shutter" data-do="snap" aria-label="Take photo"></button><i></i></div>';
+    document.body.appendChild(el);
+    var v = el.querySelector('video'); v.srcObject = st; v.play().catch(function () {});
+    shot = { st: st, el: el, v: v, n: 0, hold: null, awake: null };
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (shot) shot.awake = w; else w.release(); }, function () {});
+    el.querySelector('.shutter').focus();
+  }, function (e) { toast(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it in the browser settings for this app, or use From gallery' : 'The camera did not start. Close other apps that use it, or use From gallery'); });
+}
+/* the newest photo waits until the next tap, so Remove can still take it back */
+function commit() { if (shot && shot.hold) { var h = shot.hold; shot.hold = null; if (h.url) URL.revokeObjectURL(h.url); addFiles([h.f]); } }
+function snap() {
+  var c = shot, v = c.v; if (!v.videoWidth || c.wait) return;
+  c.wait = true;
+  var k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight)), cv = document.createElement('canvas');
+  cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+  var fl = c.el.querySelector('.flash'); fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on'); if (navigator.vibrate) navigator.vibrate(25);
+  cv.toBlob(function (b) {
+    c.wait = false; if (!b) return; if (shot !== c) return addFiles([b]);
+    commit(); c.n++; c.hold = { f: b, url: URL.createObjectURL(b) }; count();
+  }, 'image/jpeg', .88);
+}
+function count() {
+  var l = shot.el.querySelector('.last'); $('cn').textContent = shot.n ? shot.n + (shot.n === 1 ? ' photo' : ' photos') : 'One piece per photo';
+  l.hidden = !shot.hold; l.innerHTML = shot.hold ? '<img alt="" src="' + shot.hold.url + '"><span>Remove</span>' : '';
+}
+function camDone() {
+  if (!shot) return; commit(); var c = shot; shot = null;
+  c.st.getTracks().forEach(function (t) { t.stop(); }); if (c.awake) c.awake.release().catch(function () {}); c.el.remove();
+  if (S) { tab = 'closet'; draw(); }
+}
+document.addEventListener('visibilitychange', function () { if (document.hidden) camDone(); });
+
+/* sorts the photos that came in before the AI was on, or that it missed */
+function sortAll() {
+  var list = S.items.filter(function (i) { return i.status === 'sort'; }), bad = '', good = 0;
+  if (!list.length || up) return;
+  tab = 'closet'; scrollTo(0, 0);
+  work(list, 'Sorting', function (i) {
+    if (bad) return Promise.resolve();
+    return run('getPhotos', [i.id]).then(function (r) { return tagPhoto(r[i.id]); }).then(function (t) { t.id = i.id; return run('saveItem', t); }).then(function (n) { good++; S.items = S.items.map(function (x) { return x.id === n.id ? n : x; }); }).catch(function (e) { bad = msg(e); });
+  }).then(function () { toast(bad ? 'Sorted ' + good + '. ' + bad : 'Sorted ' + good + (good === 1 ? ' piece' : ' pieces')); });
+}
+
+/* ---------- actions ---------- */
+function ask(fresh) {
+  var e = S.events.filter(function (x) { return x.id === D.event; })[0];
+  if (!e) return toast('Pick an event first');
+  if (!D.date) return toast('Pick a date first');
+  if (fresh) D.shown = [];
+  D.busy = true; draw();
+  var date = D.date;
+  var req = { event: D.event, date: date, details: D.details, shown: D.shown.slice() };
+  forecast(date).then(function (w) { req.weather = w; req.ask = true; return run('suggest', req); }).then(function (r) {
+    if (!r.ask) return r;
+    req.ask = false; req.order = r.ask.order;
+    return askAI(r.ask.system + '\n\n' + r.ask.text, r.ask.schema).then(function (a) { req.ai = a; }, function (x) { req.aiError = msg(x); }).then(function () { return run('suggest', req); });
+  }).then(function (r) {
+    D.busy = false; D.res = r; D.rdate = date; D.rname = e.name; D.rdetails = D.details; r.outfits.forEach(function (o) { D.shown.push(o.key); });
+    if (tab === 'dress') { draw(); $('res').scrollIntoView({ block: 'start' }); }
+  }, function (x) { D.busy = false; if (tab === 'dress') draw(); toast(msg(x)); });
+}
+function redo() { if (tab === 'dress' && $('res')) $('res').innerHTML = vRes(); }
+function dressMe(i, again) {
+  var s = S.settings, o = D.res.outfits[i];
+  if (!s.hasMe || !s.hasKey) { toast(!s.hasMe ? 'First add your photo here' : 'First add your Google AI key here'); tab = 'me'; draw(); scrollTo(0, 0); return; }
+  var ids = o.ids.join(); o.making = true; redo();
+  makeLook(o.ids.slice(), again).then(function (r) { o.making = false; if (o.ids.join() === ids) { o.image = 'data:image/jpeg;base64,' + r; o.flat = false; } redo(); }, function (e) { o.making = false; redo(); toast(msg(e)); });
+}
+function save(d, ok) { return run('saveSettings', d).then(function (s) { S.settings = s; if (tab === 'me') draw(); toast(ok); }, function (e) { if (tab === 'me') draw(); toast(msg(e)); }); }
+function sure(b, t) { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = t; return false; }
+
+var ACT = {
+  close: shut,
+  connect: function () {
+    var t = $('c_link').value.trim(), c = $('c_code').value.trim(), a = readDevice(t) || readDevice(c) || [t.split(/[?#]/)[0], c];
+    if (!goodLink(a[0])) return toast('The app link should start with script.google.com and end in /exec');
+    if (!goodCode(a[1])) return toast('The secret code is 64 letters and numbers. Copy all of it');
+    if (!adopt(a)) toast('This browser cannot remember the code, so it will ask again next time');
+    start();
+  },
+  again_: start,
+  relink: function () { lock(''); },
+  install: function () { var i = installer; installer = null; i.prompt(); i.userChoice.then(function () { draw(); }); },
+  share: function () {
+    var u = deviceLink();
+    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('Copied. Open it on your other device, then delete the message'); }, function () {
+      open_(head('Link for your other device') + '<label for="dl">Copy this</label><textarea id="dl" rows="6" readonly>' + esc(u) + '</textarea>');
+    });
+  },
+  leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
+  event: function (b) { D.event = b.dataset.v; draw(); },
+  go: function () { ask(true); },
+  more: function () { ask(false); },
+  swap: function (b) { swapSheet(+b.dataset.i, b.dataset.v); },
+  doswap: function (b) {
+    var o = D.res.outfits[+b.dataset.i]; o.ids = o.ids.map(function (x) { return x === b.dataset.old ? b.dataset.v : x; }).filter(Boolean);
+    o.image = ''; o.why = 'Your own mix.';
+    var t = o.ids.map(item), g = function (s) { return t.filter(function (x) { return x.slot === s; })[0].id; }; o.key = 'T:' + g('top') + '+' + g('bottom');
+    shut(); redo();
+  },
+  wear: function (b) {
+    var o = D.res.outfits[+b.dataset.i], date = D.rdate; b.disabled = true;
+    run('wearOutfit', { ids: o.ids, date: date, event: D.rname, details: D.rdetails }).then(function (w) { S.wears.push(w); o.done = date; redo(); toast('Saved. It will not come back until ' + nice(freeOn(date, S.settings.months))); }, function (e) { b.disabled = false; toast(msg(e)); });
+  },
+  onme: function (b) { dressMe(+b.dataset.i); },
+  again: function (b) { dressMe(+b.dataset.i, true); },
+  flip: function (b) { var o = D.res.outfits[+b.dataset.i]; o.flat = !o.flat; redo(); },
+  nope: function (b) {
+    var o = D.res.outfits[+b.dataset.i]; b.disabled = true;
+    run('notForMe', o.key, today()).then(function () { D.res.outfits.splice(D.res.outfits.indexOf(o), 1); redo(); toast('Got it. That top and pants will not be paired again'); }, function (e) { b.disabled = false; toast(msg(e)); });
+  },
+  filter: function (b) { filter = b.dataset.v; var x = document.querySelector('.chips').scrollLeft; draw(); document.querySelector('.chips').scrollLeft = x; },
+  retry: function () { var l = failed; failed = []; failWhy = ''; enqueue(l, false); },
+  forget: function () { failed.forEach(function (x) { store('readwrite', function (s) { return s.delete(x.id); }); }); failed = []; draw(); },
+  camera: camera, snap: snap, camdone: camDone,
+  camundo: function () { URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
+  sortall: sortAll,
+  edit: function (b) { editSheet(b.dataset.v); },
+  wash: function (b) { var i = item(b.dataset.v); b.disabled = true; put({ id: i.id, status: i.status === 'laundry' ? 'ready' : 'laundry' }, i.status === 'laundry' ? 'Back in your closet' : 'In the wash. The app will skip it', b); },
+  saveitem: function (b) {
+    var d = { id: b.dataset.v }; ['type', 'name', 'color', 'color2', 'pattern', 'dress', 'warm', 'set'].forEach(function (k) { d[k] = $('e_' + k).value; });
+    b.disabled = true; put(d, 'Changes saved', b);
+  },
+  del: function (b) {
+    if (!sure(b, 'Tap again to delete for good')) return; b.disabled = true;
+    run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); D.res = null; shut(); draw(); toast('Deleted'); }, function (e) { b.disabled = false; toast(msg(e)); });
+  },
+  unwear: function (b) {
+    if (!sure(b, 'Tap again to remove it')) return; b.disabled = true;
+    run('removeWear', b.dataset.v).then(function () { S.wears = S.wears.filter(function (w) { return w.id !== b.dataset.v; }); draw(); toast('Removed. That outfit is free again'); }, function (e) { b.disabled = false; toast(msg(e)); });
+  },
+  savelook: function (b) { b.disabled = true; save({ look: $('look').value }, 'Saved'); },
+  savecity: function (b) { b.disabled = true; var c = $('city').value.trim();
+    (c ? findCity(c) : Promise.resolve({ city: '' })).then(function (x) { save(x, c ? 'City saved' : 'City removed'); }, function (e) { b.disabled = false; toast(msg(e)); }); },
+  savekey: function (b) { if (!$('key').value.trim()) return toast('Paste the key first'); b.disabled = true; b.textContent = 'Checking the key'; var k = $('key').value.trim();
+    google_({ model: TEXT_MODEL, input: 'Reply with ok.' }, k).then(function () { KEY = k; save({ key: k }, 'The key works. AI is on').then(sortAll); }, function (e) { b.disabled = false; b.textContent = 'Check and save key'; toast(msg(e)); }); },
+  nokey: function (b) { if (sure(b, 'Tap again to remove it')) { b.disabled = true; KEY = ''; save({ key: '' }, 'Key removed. AI is off'); } }
+};
+function put(d, ok, b) {
+  run('saveItem', d).then(function (n) { S.items = S.items.map(function (x) { return x.id === n.id ? n : x; }); shut(); if (tab === 'closet') draw(); toast(ok); }, function (e) { b.disabled = false; toast(msg(e)); });
+}
+
+document.addEventListener('click', function (ev) {
+  var b = ev.target.closest('button'); if (!b) { if (ev.target === $('dlg')) shut(); return; }
+  if (b.dataset.tab) { tab = b.dataset.tab; draw(); scrollTo(0, 0); return; }
+  if (b.dataset.do) ACT[b.dataset.do](b);
+});
+document.addEventListener('input', function (ev) { if (ev.target.id === 'd1') D.date = ev.target.value; if (ev.target.id === 'd2') D.details = ev.target.value; });
+document.addEventListener('change', function (ev) {
+  var t = ev.target;
+  if (t.id === 'files') { addFiles(t.files); t.value = ''; }
+  if (t.id === 'mon') save({ months: t.value }, 'Outfits now rest ' + t.value + ' months');
+  if (t.id === 'strict') save({ strict: t.checked }, t.checked ? 'Shirts and jackets rest too' : 'Only full outfits rest');
+  if (t.id === 'e_type' && S.types[t.value]) { $('e_dress').value = S.types[t.value].dress; $('e_warm').value = S.types[t.value].warm; }
+  if (t.id === 'mefile' && t.files[0]) {
+    toast('Saving your photo');
+    var warn = '';
+    shrink(t.files[0]).then(function (p) {
+      return (S.settings.hasKey ? readLook(p.photo).then(function (l) { p.look = l; }, function (e) { warn = msg(e); }) : Promise.resolve()).then(function () { return run('saveMe', p); }).then(function (s) {
+        S.settings = s; thumbs.me = p.thumb; if (D.res) D.res.outfits.forEach(function (o) { o.image = ''; }); if (tab === 'me') draw(); toast(warn || 'Your photo is saved');
+      });
+    }).catch(function (e) { toast(msg(e)); });
+  }
+});
+
+function loadThumbs(from) {
+  run('getThumbs', from).then(function (r) {
+    for (var k in r.thumbs) thumbs[k] = r.thumbs[k];
+    if (!$('dlg').open && document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(document.activeElement.tagName) < 0) draw();
+    if (r.next) loadThumbs(r.next);
+  }, function () { toast('Some pictures did not load. Close and reopen the app.'); });
+}
+function lock(why) {
+  S = null; shut(); $('nav').hidden = true; $('face').hidden = true;
+  $('main').innerHTML = '<div class="lock"><h1>Connect this device</h1>' + (why ? '<div class="note bad">' + esc(why) + '</div>' : '') + '<div class="panel">' +
+    '<label for="c_link" style="margin-top:0">App link</label><input id="c_link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ends in /exec" value="' + esc(link) + '">' +
+    '<label for="c_code">Secret code</label><input id="c_code" type="password" autocomplete="off" placeholder="From the setup log">' +
+    '<button class="btn" style="margin-top:18px" data-do="connect">Connect</button><p class="soft" style="margin:14px 0 0">Both stay on this device only.</p></div></div>';
+}
+function start() {
+  if (!goodLink(link) || !goodCode(code)) return lock('');
+  $('main').innerHTML = '<p class="busy">Opening your closet</p>';
+  run('boot').then(function (r) { S = r; tab = S.items.length ? 'dress' : 'closet'; draw(); loadThumbs(2); resume(); }, function (e) {
+    if (!code) return;
+    $('main').innerHTML = '<h1>The app did not open</h1><div class="note bad">' + esc(msg(e)) + '</div><button class="btn" data-do="again_">Try again</button><button class="link" data-do="relink">Change the app link</button>';
+  });
+}
+function adopt(a) { link = a[0]; code = a[1]; return keep(LINK, link) && keep(CODE, code); }
+function fromAddress() {
+  var a = readDevice(location.hash);
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  if (a) adopt(a);
+}
+addEventListener('hashchange', function () { fromAddress(); start(); });
+addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installer = e; if (S && tab === 'me') draw(); });
+addEventListener('appinstalled', function () { installer = null; if (S && tab === 'me') draw(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+fromAddress();
+start();
