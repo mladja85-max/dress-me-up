@@ -353,6 +353,16 @@ function tagPhoto(photo) {
 function readLook(photo) {
   return askAI('This is my own photo. In at most 45 plain words, note my skin tone and undertone, hair and beard color, contrast level and general build, then which clothing colors flatter that. Describe only what matters for choosing clothes. No compliments.', shape({ look: { type: 'string' } }), photo).then(function (j) { return String(j.look).slice(0, 600); });
 }
+/* How the shirt is worn. Tucked in only for dressy looks: a dress shirt with dress or casual pants, or any collared shirt under a blazer or with a tie. */
+function tucked(l) {
+  var by = {}; l.forEach(function (o) { by[o.slot] = o; });
+  var t = by.top, b = by.bottom, blazer = by.layer && by.layer.type === BLAZER; if (!t || !b || t.type === 'T-shirt') return false;
+  return !!(by.tie || blazer || (t.type === 'Dress shirt' && (b.type === 'Dress pants' || b.type === 'Casual pants')));
+}
+function shirtRule(l) {
+  if (!l.some(function (o) { return o.slot === 'top'; })) return '';
+  return tucked(l) ? 'The shirt is neatly tucked into the pants. ' : 'The shirt is worn untucked: it hangs loose over the waistband, its full hem is visible, and it covers the top of the pants and any belt. Do not tuck it in, not even partly at the front. ';
+}
 /* A picture of you in these pieces. One already made is shown again for free. */
 function makeLook(ids, again) {
   var key = ids.slice().sort().join('+'), list = ids.map(item).filter(function (o) { return o && o.slot !== 'extra'; });
@@ -365,6 +375,7 @@ function makeLook(ids, again) {
       input.push(txt('Make one realistic full-length photo of this same man, standing and facing the camera, fully dressed in exactly these ' + list.length + ' pieces instead of what he wears now. ' +
         'Keep his face, hair, beard, skin tone, age, height and body shape exactly as they are: do not slim, retouch or flatter him. Copy each piece faithfully: its color, pattern, fabric, buttons and logos. Normal, natural fit. ' +
         (list.some(function (o) { return o.slot === 'coat' || o.slot === 'layer'; }) ? 'Wear jackets and coats open so the shirt shows. ' : '') +
+        shirtRule(list) +
         'If no shoes are listed, use plain dark shoes. Add no other clothing or accessories. Plain light gray studio background, soft daylight, head to shoes in the frame.'));
       return google_({ model: IMAGE_MODEL, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '1K' } });
     }).then(function (j) {
