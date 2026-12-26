@@ -216,9 +216,9 @@ function adders() {
 }
 function vCloset() {
   var k = S.settings.hasKey, n = S.items.length, wait = S.items.filter(function (i) { return i.status === 'sort'; });
-  var h = '<h1>' + (n ? n + (n === 1 ? ' piece' : ' pieces') + ' in your closet' : 'Let\'s fill your closet') + '</h1>';
+  var h = (n && !up ? '<div class="ctop">' : '') + '<h1>' + (n ? n + (n === 1 ? ' piece' : ' pieces') + ' in your closet' : 'Let\'s fill your closet') + '</h1>';
   if (up) h += '<div class="panel"><p id="upt">' + up.verb + ' ' + Math.min(up.total, up.done + 1) + ' of ' + up.total + '. Keep the app open.</p><progress max="' + up.total + '" value="' + up.done + '"></progress></div>';
-  if (n) h += '<div class="row addmore">' + adders() + '</div>';
+  if (n) h += '<div class="row addmore">' + adders() + '</div></div>';
   else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. The app sorts them for you.</div><div class="two">' + adders() + '</div></div>';
   if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
   var torn = S.items.filter(function (i) { return bad[i.id]; });
@@ -230,11 +230,13 @@ function vCloset() {
   if (!secs.some(function (g) { return g[0] === filter; })) filter = 'all';
   /* the two halves of a suit side by side, jacket first */
   secs.forEach(function (g) { if (g[0] === 'suit') g[2].sort(function (a, b) { var x = (a.set || '\uffff').toLowerCase(), y = (b.set || '\uffff').toLowerCase(); return x < y ? -1 : x > y ? 1 : (a.slot === 'bottom') - (b.slot === 'bottom'); }); });
-  if (secs.length > 1) h += '<div class="chips"><button data-do="filter" data-v="all" aria-pressed="' + (filter === 'all') + '">All</button>' + secs.map(function (g) { return '<button data-do="filter" data-v="' + g[0] + '" aria-pressed="' + (filter === g[0]) + '">' + g[1] + ' ' + g[2].length + '</button>'; }).join('') + '</div>';
+  h += '<div class="closet' + (secs.length > 1 ? '' : ' solo') + '">';
+  if (secs.length > 1) h += '<div class="chips"><button data-do="filter" data-v="all" aria-pressed="' + (filter === 'all') + '">All <em>' + secs.reduce(function (a, g) { return a + g[2].length; }, 0) + '</em></button>' + secs.map(function (g) { return '<button data-do="filter" data-v="' + g[0] + '" aria-pressed="' + (filter === g[0]) + '">' + g[1] + ' <em>' + g[2].length + '</em></button>'; }).join('') + '</div>';
+  h += '<div class="shelf">';
   if (!up) h += sel ? '<p class="soft">Tap the pieces you want to move.</p>' : '<button class="link mv" data-do="select">Move photos</button>';
   if (torn.length && filter === 'all') secs.unshift(['', 'Incomplete photos', torn]);
   if (wait.length && filter === 'all') secs.unshift(['', 'Waiting to be sorted', wait.slice().reverse()]);
-  return h + secs.filter(function (g) { return filter === 'all' || g[0] === filter; }).map(function (g) { return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(pieceTile).join('') + '</div></section>'; }).join('');
+  return h + secs.filter(function (g) { return filter === 'all' || g[0] === filter; }).map(function (g) { return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(pieceTile).join('') + '</div></section>'; }).join('') + '</div></div>';
 }
 function vWorn() {
   var h = '<h1>What you wore</h1>', m = S.settings.months, t = today();
@@ -299,7 +301,7 @@ function wardrobe(i, id, only) {
   var secs = GROUPS.map(function (g) { return [g[0], g[1], all.filter(function (x) { return section(x) === g[0]; }).reverse()]; }).filter(function (g) { return g[2].length; });
   secs.sort(function (a, b) { return (b[0] === mineS) - (a[0] === mineS); });
   pk = { i: i, id: id };
-  open_(head('Replace ' + cur.name) + '<div class="chips"><button data-do="wsec" data-v="" aria-pressed="' + !only + '">All ' + all.length + '</button>' + secs.map(function (g) { return '<button data-do="wsec" data-v="' + g[0] + '" aria-pressed="' + (only === g[0]) + '">' + g[1] + ' ' + g[2].length + '</button>'; }).join('') + '</div>' +
+  open_(head('Replace ' + cur.name) + '<div class="chips"><button data-do="wsec" data-v="" aria-pressed="' + !only + '">All <em>' + all.length + '</em></button>' + secs.map(function (g) { return '<button data-do="wsec" data-v="' + g[0] + '" aria-pressed="' + (only === g[0]) + '">' + g[1] + ' <em>' + g[2].length + '</em></button>'; }).join('') + '</div>' +
     secs.filter(function (g) { return !only || g[0] === only; }).map(function (g) {
       return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + '</span></button>'; }).join('') + '</div></section>';
     }).join(''), 'wide');
