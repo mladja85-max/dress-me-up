@@ -392,17 +392,65 @@ addEventListener('beforeunload', function (e) { if (up || shot) e.preventDefault
 
 /* ---------- camera: one tap, one photo, as many as you like ---------- */
 var shot = null;
+var LENS = 'dress-me-up-lens';
+/* The full, uncropped picture of the lens: without resizeMode none, Chrome may cut the edges off to fit a size, which looks zoomed in. */
+function openLens(id) {
+  var v = { width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 }, resizeMode: { ideal: 'none' } };
+  if (id) v.deviceId = { exact: id }; else v.facingMode = { ideal: 'environment' };
+  return navigator.mediaDevices.getUserMedia({ audio: false, video: v });
+}
 function camera() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('This browser has no camera access. Use From gallery');
-  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } }).then(function (st) {
+  var id = kept(LENS);
+  openLens(id).catch(function (e) { if (!id || e.name === 'NotAllowedError') throw e; keep(LENS, ''); return openLens(''); }).then(function (st) {
     var el = document.createElement('div'); el.className = 'cam'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Camera');
-    el.innerHTML = '<video autoplay playsinline muted></video><div class="flash"></div><div class="camtop"><b id="cn">One piece per photo</b><button data-do="camdone">Done</button></div><div class="cambot"><button class="last" data-do="camundo" aria-label="Remove the last photo" hidden></button><button class="shutter" data-do="snap" aria-label="Take photo"></button><i></i></div>';
+    el.innerHTML = '<video autoplay playsinline muted></video><div class="flash"></div><div class="camtop"><b id="cn">One piece per photo</b><button data-do="camdone">Done</button></div>' +
+      '<div class="camzoom"><div class="zoom" hidden><button data-do="zoomout" aria-label="Zoom out">\u2212</button><output id="zv" aria-live="polite"></output><button data-do="zoomin" aria-label="Zoom in">+</button></div><button class="lens" data-do="lens" hidden></button></div>' +
+      '<div class="cambot"><button class="last" data-do="camundo" aria-label="Remove the last photo" hidden></button><button class="shutter" data-do="snap" aria-label="Take photo"></button><i></i></div>';
     document.body.appendChild(el);
-    var v = el.querySelector('video'); v.srcObject = st; v.play().catch(function () {});
-    shot = { st: st, el: el, v: v, n: 0, hold: null, awake: null };
+    shot = { st: null, el: el, v: el.querySelector('video'), n: 0, hold: null, awake: null, wait: false, lenses: [], zoom: null };
+    show(st);
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (shot) shot.awake = w; else w.release(); }, function () {});
     el.querySelector('.shutter').focus();
-  }, function (e) { toast(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it in the browser settings for this app, or use From gallery' : 'The camera did not start. Close other apps that use it, or use From gallery'); });
+    /* the back lenses, once the camera is allowed. The widest one is only named on some phones, so the button goes through all of them. */
+    return navigator.mediaDevices.enumerateDevices().then(function (d) {
+      if (!shot || shot.el !== el) return;
+      shot.lenses = d.filter(function (x) { return x.kind === 'videoinput' && x.deviceId && /back|rear|environment/i.test(x.label); });
+      var wide = shot.lenses.filter(function (x) { return /ultra/i.test(x.label); })[0];
+      lensButton();
+      if (!kept(LENS) && wide && wide.deviceId !== lensNow()) return useLens(wide.deviceId);
+    });
+  }).catch(function (e) { toast(e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it in the browser settings for this app, or use From gallery' : 'The camera did not start. Close other apps that use it, or use From gallery'); });
+}
+/* puts a lens on screen, zoomed out as far as it goes */
+function show(st) {
+  shot.st = st; shot.v.srcObject = st; shot.v.play().catch(function () {});
+  var t = st.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities().zoom : null;
+  /* phones count zoom as 1, 2, 3; many webcams as 100, 200, 300 */
+  shot.zoom = c && c.max > c.min ? { t: t, min: c.min, max: c.max, one: c.min >= 50 ? 100 : 1, now: c.min } : null;
+  shot.el.querySelector('.zoom').hidden = !shot.zoom;
+  if (shot.zoom) zoomTo(shot.zoom.min);
+}
+function zoomTo(z) {
+  var o = shot.zoom; if (!o) return;
+  o.now = Math.min(o.max, Math.max(o.min, z));
+  o.t.applyConstraints({ advanced: [{ zoom: o.now }] }).catch(function () {});
+  $('zv').textContent = (Math.round(o.now / o.one * 10) / 10) + '\u00D7';
+  shot.el.querySelector('[data-do=zoomout]').disabled = o.now <= o.min; shot.el.querySelector('[data-do=zoomin]').disabled = o.now >= o.max;
+}
+function lensNow() { var s = shot.st.getVideoTracks()[0].getSettings(); return s.deviceId || ''; }
+function lensButton() {
+  var b = shot.el.querySelector('.lens'), n = shot.lenses.map(function (x) { return x.deviceId; }).indexOf(lensNow());
+  b.hidden = shot.lenses.length < 2; b.textContent = 'Lens ' + (n < 0 ? 1 : n + 1) + ' of ' + shot.lenses.length; b.setAttribute('aria-label', 'Change lens, now ' + b.textContent);
+}
+function useLens(id) {
+  var c = shot, old = lensNow(); if (c.wait) return; c.wait = true;
+  c.st.getTracks().forEach(function (t) { t.stop(); }); /* phones allow one lens at a time */
+  return openLens(id).then(function (st) { return [st, true]; }, function () { return openLens(old).then(function (st) { return [st, false]; }); }).then(function (r) {
+    if (shot !== c) return r[0].getTracks().forEach(function (t) { t.stop(); });
+    c.wait = false; show(r[0]); lensButton();
+    if (r[1]) keep(LENS, id); else { c.lenses = c.lenses.filter(function (x) { return x.deviceId !== id; }); lensButton(); toast('That lens is not available here'); }
+  }, function () { if (shot === c) { camDone(); toast('The camera stopped. Open it again'); } });
 }
 /* the newest photo waits until the next tap, so Remove can still take it back */
 function commit() { if (shot && shot.hold) { var h = shot.hold; shot.hold = null; if (h.url) URL.revokeObjectURL(h.url); addFiles([h.f]); } }
@@ -511,6 +559,8 @@ var ACT = {
   retry: function () { var l = failed; failed = []; failWhy = ''; enqueue(l, false); },
   forget: function () { failed.forEach(function (x) { store('readwrite', function (s) { return s.delete(x.id); }); }); failed = []; draw(); },
   camera: camera, snap: snap, camdone: camDone,
+  zoomout: function () { zoomTo(shot.zoom.now / 1.25); }, zoomin: function () { zoomTo(shot.zoom.now * 1.25); },
+  lens: function () { var l = shot.lenses.map(function (x) { return x.deviceId; }); useLens(l[(l.indexOf(lensNow()) + 1) % l.length]); },
   camundo: function () { URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
   sortall: sortAll,
   edit: function (b) { editSheet(b.dataset.v); },
