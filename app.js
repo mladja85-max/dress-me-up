@@ -58,7 +58,7 @@ function msg(e) {
 var tt;
 function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(function () { $('toast').hidden = true; }, 4500); }
 function opts(list, cur, blank) { return (blank !== undefined ? '<option value="">' + esc(blank) + '</option>' : '') + list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
-function open_(html) { $('sheet').innerHTML = html; if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; }
+function open_(html, look) { $('dlg').className = look || ''; $('sheet').innerHTML = html; if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; }
 function head(t) { return '<div class="head"><h2>' + esc(t) + '</h2><button class="close" data-do="close">Close</button></div>'; }
 function shut() { if ($('dlg').open) $('dlg').close(); }
 
@@ -146,7 +146,7 @@ function vLook(o, i) {
   var n = ps.filter(function (p) { return rank(p) < 9; }).length;
   var html = ps.map(function (p) {
     var b = rank(p) < 9 && n === 2;
-    return '<button class="pc' + (rank(p) < 9 ? (b ? ' m2' : ' m3') : '') + '" data-do="swap" data-i="' + i + '" data-v="' + p.id + '" aria-label="Change ' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>';
+    return '<button class="pc' + (rank(p) < 9 ? (b ? ' m2' : ' m3') : '') + '" data-do="swap" data-i="' + i + '" data-v="' + p.id + '" aria-label="Open ' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>';
   }).join('');
   return '<article class="look"><h2>Look ' + (i + 1) + '</h2>' + (o.image && !o.flat ? '<img class="onme" alt="You wearing this outfit" src="' + o.image + '">' : '<div class="lay">' + html + '</div>') +
     '<p>' + esc(o.why) + '</p>' +
@@ -283,11 +283,34 @@ function editSheet(id) {
     '<button class="btn" data-do="saveitem" data-v="' + id + '">Save changes</button><button class="link" style="display:block;margin:8px auto 0" data-do="del" data-v="' + id + '">Delete this piece</button>');
   run('getPhotos', [id]).then(function (r) { var p = $('bigpic'), b = r[id]; if (b && p && p.alt === i.name) p.src = 'data:image/jpeg;base64,' + b; }, function () {});
 }
-function swapSheet(i, id) {
-  var o = D.res.outfits[i], cur = item(id); if (o.done) return;
-  var list = S.items.filter(function (x) { return x.slot === cur.slot && (x.slot !== 'extra' || section(x) === section(cur)) && x.id !== id && x.status === 'ready'; });
-  open_(head('Change ' + cur.name) + (list.length ? '<div class="grid">' + list.map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + '</span></button>'; }).join('') + '</div>' : '<p>You have nothing else like this ready.</p>') +
-    (['top', 'bottom'].indexOf(cur.slot) < 0 ? '<button class="btn quiet small" style="margin-top:14px" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : ''));
+/* A piece of a look, as big as the screen allows. Replace leads to the whole wardrobe. */
+var full = {}; /* large photos already loaded */
+function bigPhoto(i, id) {
+  var o = D.res.outfits[i], p = item(id); if (!p) return;
+  open_(head(p.name) + '<div class="bigwrap"><img id="big" alt="' + esc(p.name) + '" src="' + (full[id] || src(id)) + '">' + (o.done ? '' : '<div class="onpic">' +
+    (['top', 'bottom'].indexOf(p.slot) < 0 ? '<button data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : '') +
+    '<button class="main" data-do="wardrobe" data-i="' + i + '" data-v="' + id + '">Replace</button></div>') + '</div>', 'view');
+  if (!full[id]) run('getPhotos', [id]).then(function (r) { if (!r[id]) return; full[id] = 'data:image/jpeg;base64,' + r[id]; var b = $('big'); if (b && b.alt === p.name && $('dlg').open) b.src = full[id]; }, function () {});
+}
+/* everything you own that is ready to wear, the same kind first */
+var pk = null;
+function wardrobe(i, id, only) {
+  var cur = item(id), mineS = section(cur), all = S.items.filter(function (x) { return x.status === 'ready' && x.id !== id; });
+  var secs = GROUPS.map(function (g) { return [g[0], g[1], all.filter(function (x) { return section(x) === g[0]; }).reverse()]; }).filter(function (g) { return g[2].length; });
+  secs.sort(function (a, b) { return (b[0] === mineS) - (a[0] === mineS); });
+  pk = { i: i, id: id };
+  open_(head('Replace ' + cur.name) + '<div class="chips"><button data-do="wsec" data-v="" aria-pressed="' + !only + '">All ' + all.length + '</button>' + secs.map(function (g) { return '<button data-do="wsec" data-v="' + g[0] + '" aria-pressed="' + (only === g[0]) + '">' + g[1] + ' ' + g[2].length + '</button>'; }).join('') + '</div>' +
+    secs.filter(function (g) { return !only || g[0] === only; }).map(function (g) {
+      return '<section class="sec"><h2>' + g[1] + '</h2><div class="grid">' + g[2].map(function (x) { return '<button class="pc" data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="' + x.id + '" aria-label="' + esc(x.name) + '">' + tile(x.id) + '<span>' + esc(x.name) + '</span></button>'; }).join('') + '</div></section>';
+    }).join(''), 'wide');
+}
+/* The new piece takes the place of its own kind. A sweater can give way to a coat, but a look always keeps a shirt and pants. */
+function swapped(ids, oldId, newId) {
+  var l = ids.map(item).filter(Boolean), old = item(oldId), n = newId && item(newId);
+  l = l.filter(function (x) { return n ? x.slot !== n.slot && (x.id !== oldId || x.slot === 'top' || x.slot === 'bottom') : x.id !== oldId; });
+  if (n) l.push(n);
+  var order = ['hat', 'coat', 'layer', 'top', 'tie', 'belt', 'bottom', 'socks', 'shoes', 'extra'];
+  return l.sort(function (a, b) { return order.indexOf(a.slot) - order.indexOf(b.slot); }).map(function (x) { return x.id; });
 }
 
 /* ---------- weather (Open-Meteo gets only your city) ---------- */
@@ -581,7 +604,7 @@ function upload(x) {
       return o && (o.set || o.wash) ? run('saveItem', { id: x.id, set: o.set, status: o.wash ? 'laundry' : 'ready' }) : r.item;
     }).then(function (n) {
       if (item(n.id)) S.items = S.items.map(function (y) { return y.id === n.id ? n : y; }); else S.items.push(n);
-      thumbs[n.id] = p.thumb; seen[n.id] = 1; delete bad[n.id]; tally.ok++; if (o) tally.fixed++;
+      thumbs[n.id] = p.thumb; delete full[n.id]; seen[n.id] = 1; delete bad[n.id]; tally.ok++; if (o) tally.fixed++;
       return store('readwrite', function (s) { return s.delete(x.id); });
     });
   }).catch(function (e) { failed.push(x); failWhy = msg(e); if (x.dead) return store('readwrite', function (s) { return s.delete(x.id); }); });
@@ -744,9 +767,10 @@ var ACT = {
   dropevent: function () { keep(MINE, JSON.stringify(mine().filter(function (e) { return e.id !== D.event; }))); D.event = ''; draw(); },
   go: function () { ask(true); },
   more: function () { ask(false); },
-  swap: function (b) { swapSheet(+b.dataset.i, b.dataset.v); },
+  swap: function (b) { bigPhoto(+b.dataset.i, b.dataset.v); }, wardrobe: function (b) { wardrobe(+b.dataset.i, b.dataset.v, ''); },
+  wsec: function (b) { var c = document.querySelector('#sheet .chips').scrollLeft; wardrobe(pk.i, pk.id, b.dataset.v); document.querySelector('#sheet .chips').scrollLeft = c; },
   doswap: function (b) {
-    var o = D.res.outfits[+b.dataset.i]; o.ids = o.ids.map(function (x) { return x === b.dataset.old ? b.dataset.v : x; }).filter(Boolean);
+    var o = D.res.outfits[+b.dataset.i]; o.ids = swapped(o.ids, b.dataset.old, b.dataset.v);
     o.image = ''; o.why = 'Your own mix.';
     var t = o.ids.map(item), g = function (s) { return t.filter(function (x) { return x.slot === s; })[0].id; }; o.key = 'T:' + g('top') + '+' + g('bottom');
     shut(); redo();
