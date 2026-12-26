@@ -226,7 +226,7 @@ function settings_() {
   var p = props_().getProperties();
   return {
     city: p.CITY || '', lat: p.LAT || '', lon: p.LON || '',
-    months: Math.max(3, Number(p.MONTHS) || 3),
+    months: Math.max(1, Number(p.MONTHS) || 3),
     strict: p.STRICT === '1',
     look: p.LOOK || '',
     hasKey: !!p.AI_KEY,
@@ -246,7 +246,7 @@ function boot() {
 function saveSettings(s) {
   guard_();
   var p = props_();
-  if ('months' in s) p.setProperty('MONTHS', String(Math.min(12, Math.max(3, Number(s.months) || 3))));
+  if ('months' in s) p.setProperty('MONTHS', String(Math.min(12, Math.max(1, Number(s.months) || 3))));
   if ('strict' in s) p.setProperty('STRICT', s.strict ? '1' : '0');
   if ('look' in s) p.setProperty('LOOK', String(s.look).slice(0, 600));
   if ('key' in s) {
@@ -389,7 +389,7 @@ function addMonths_(ymd, m) {
   var last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
   return y + '-' + pad_(mo + 1) + '-' + pad_(Math.min(a[2], last));
 }
-/** True when the two dates are within the rest period of each other (three full months, so the repeat falls after it). */
+/** True when the two dates are within the rest period of each other (full months, so the repeat falls after it). */
 function tooClose_(a, b, months) { return a <= b ? b <= addMonths_(a, months) : a <= addMonths_(b, months); }
 
 /**
@@ -663,7 +663,7 @@ function suggest(r) {
     if (!have.top || !have.bottom) empty = 'Add at least one ' + (!have.top ? 'shirt or T-shirt' : 'pair of pants') + ' that suits the season to your closet first.';
     else if (info.noTops || info.noBottoms) empty = 'None of your ' + (info.noTops ? 'tops' : 'pants') + ' suit this event and weather. Add some, or check their dressiness in Closet.';
     else if ((r.shown || []).length) empty = 'You have seen every new combination for this event.';
-    else empty = 'Every combination for this event was worn less than ' + s.months + ' months ago' + (skips && Object.keys(skips).length ? ' or marked not for you' : '') + '. A new shirt or pair of pants opens up more.';
+    else empty = 'Every combination for this event was worn less than ' + s.months + (s.months === 1 ? ' month ago' : ' months ago') + (skips && Object.keys(skips).length ? ' or marked not for you' : '') + '. A new shirt or pair of pants opens up more.';
   }
   return { outfits: got.map(function (o) { return { ids: pieces_(o).map(function (x) { return x.id; }), why: o.why, ai: !!o.ai, key: 'T:' + o.top.id + '+' + o.bottom.id }; }),
     weather: ctx.weather, notes: notes, empty: empty };
