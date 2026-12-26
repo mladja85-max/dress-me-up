@@ -274,11 +274,40 @@ function vWorn() {
     S.wears.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (w) {
       var f = freeOn(w.date, m), all = days(w.date, f), gone = days(w.date, t), left = days(t, f), pc = Math.max(0, Math.min(100, gone / all * 100));
       return '<div class="worn"><div class="top"><span>' + esc(w.event || 'Outfit') + '</span><span>' + esc(nice(w.date)) + '</span></div>' + (w.details ? '<div class="soft">' + esc(w.details) + '</div>' : '') +
-        '<div class="pics">' + w.pieces.slice(0, 6).map(function (p) { return pic(p.id, p.type) || '<i></i>'; }).join('') + '</div>' +
+        '<div class="pics">' + w.pieces.map(function (p) { var x = item(p.id); return x ? '<button data-do="closeup" data-v="' + p.id + '" aria-label="' + esc(x.name) + '">' + (pic(p.id) || '<i></i>') + '</button>' : '<i></i>'; }).join('') + '</div>' +
         '<div class="tapebox"><div class="tape" style="width:' + pc + '%"></div></div><div class="tapecap">' +
         (gone < 0 ? 'Planned. ' : '') + (left <= 0 ? 'Rested. It can come back.' : 'Can come back ' + esc(nice(f)) + (gone >= 0 ? ', ' + left + (left === 1 ? ' day' : ' days') + ' to go' : '')) + '</div>' +
-        '<button class="link" data-do="unwear" data-v="' + w.id + '">I did not wear this</button></div>';
+        '<button class="btn quiet small" style="margin-top:12px" data-do="wornsee" data-v="' + w.id + '">See it on me</button><button class="link" data-do="unwear" data-v="' + w.id + '">I did not wear this</button></div>';
     }).join('') + '</div>';
+}
+/* A worn outfit on you. A picture made before is shown for free; a new one is only made after a tap on the button that says what it costs. */
+var wornPic = {}, wornMaking = {};
+function wornIds(w) { return w.pieces.map(function (p) { return p.id; }); }
+function wornSheet(id, look) {
+  var w = S.wears.filter(function (x) { return x.id === id; })[0]; if (!w) return;
+  var s = S.settings, l = wornIds(w).map(item).filter(Boolean), gone = w.pieces.length - l.length, whole_ = l.some(function (p) { return p.slot === 'top'; }) && l.some(function (p) { return p.slot === 'bottom'; });
+  open_(head((w.event || 'Outfit') + ', ' + nice(w.date)) + '<div id="wornsheet" data-v="' + id + '">' +
+    (wornPic[id] ? '<img class="onme" alt="You wearing this outfit" src="' + wornPic[id] + '">'
+      : wornMaking[id] ? '<div class="note">Dressing you. This takes up to a minute. You can close this and come back.</div>'
+      : look ? '<div class="note">Looking for your picture</div>'
+      : !whole_ ? '<div class="note">The shirt or pants of this outfit are no longer in your closet, so it cannot be shown on you.</div>'
+      : !s.hasMe || !s.hasKey ? '<div class="note">' + (!s.hasMe ? 'To see it on you, first add your photo under Me.' : 'To see it on you, first add a Google AI key under Me.') + '<button class="btn small" style="margin-top:12px" data-do="tome">Go to Me</button></div>'
+      : '<div class="note">There is no picture of you in this outfit yet.<button class="btn small" style="margin-top:12px" data-do="wornmake" data-v="' + id + '">Make the picture</button><p class="soft" style="margin:8px 0 0">Costs about 5 to 7 cents with Google AI.</p></div>') +
+    '<div class="grid" style="margin-top:14px">' + l.map(function (p) { return '<button class="pc" data-do="closeup" data-v="' + p.id + '" data-w="' + id + '" aria-label="' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>'; }).join('') + '</div>' +
+    (gone ? '<p class="soft">' + (gone === 1 ? 'One piece is' : gone + ' pieces are') + ' no longer in your closet.</p>' : '') + '</div>', 'view');
+}
+function wornOpen(id) { var x = $('wornsheet'); return $('dlg').open && x && x.dataset.v === id; }
+function wornSee(id) {
+  var w = S.wears.filter(function (x) { return x.id === id; })[0]; if (!w) return;
+  if (wornPic[id] || wornMaking[id]) return wornSheet(id);
+  wornSheet(id, true); var key = 'look:' + wornIds(w).sort().join('+');
+  run('getPhotos', [key]).then(function (r) { if (r[key]) wornPic[id] = 'data:image/jpeg;base64,' + r[key]; if (wornOpen(id)) wornSheet(id); }, function (e) { if (wornOpen(id)) shut(); toast(msg(e)); });
+}
+function wornMake(id) {
+  var w = S.wears.filter(function (x) { return x.id === id; })[0]; if (!w || wornMaking[id]) return;
+  wornMaking[id] = 1; wornSheet(id);
+  makeLook(wornIds(w)).then(function (d) { delete wornMaking[id]; wornPic[id] = 'data:image/jpeg;base64,' + d; if (wornOpen(id)) wornSheet(id); else toast('Your picture is ready under Worn'); },
+    function (e) { delete wornMaking[id]; if (wornOpen(id)) shut(); toast(msg(e)); });
 }
 function vMe() {
   var s = S.settings;
@@ -321,9 +350,12 @@ function editSheet(id) {
 var full = {}; /* large photos already loaded */
 function bigPhoto(i, id) {
   var o = D.res.outfits[i], p = item(id); if (!p) return;
-  open_(head(p.name) + '<div class="bigwrap"><img id="big" alt="' + esc(p.name) + '" src="' + (full[id] || src(id)) + '">' + (o.done ? '' : '<div class="onpic">' +
-    (['top', 'bottom'].indexOf(p.slot) < 0 ? '<button data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : '') +
-    '<button class="main" data-do="wardrobe" data-i="' + i + '" data-v="' + id + '">Replace</button></div>') + '</div>' + history_(id), 'view');
+  bigView(p, o.done ? '' : (['top', 'bottom'].indexOf(p.slot) < 0 ? '<button data-do="doswap" data-i="' + i + '" data-old="' + id + '" data-v="">Leave it out</button>' : '') +
+    '<button class="main" data-do="wardrobe" data-i="' + i + '" data-v="' + id + '">Replace</button>');
+}
+function bigView(p, buttons) {
+  var id = p.id;
+  open_(head(p.name) + '<div class="bigwrap"><img id="big" alt="' + esc(p.name) + '" src="' + (full[id] || src(id)) + '">' + (buttons ? '<div class="onpic">' + buttons + '</div>' : '') + '</div>' + history_(id), 'view');
   if (!full[id]) run('getPhotos', [id]).then(function (r) { if (!r[id]) return; full[id] = 'data:image/jpeg;base64,' + r[id]; var b = $('big'); if (b && b.alt === p.name && $('dlg').open) b.src = full[id]; }, function () {});
 }
 /* everything you own that is ready to wear, the same kind first */
@@ -863,10 +895,10 @@ var ACT = {
   savefile: function () { navigator.share({ files: [ready_] }).then(function () { shut(); backedUp(); }, function () {}); },
   putback: function (b) {
     b.disabled = true; b.textContent = 'Opening the backup'; var k = opened;
-    putBackup(k).then(function () { keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
+    putBackup(k).then(function () { keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
       function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
   },
-  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, FINE, STYLIST].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
+  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, FINE, STYLIST].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
   sorthand: function () { later = {}; sortSheet(); }, sortas: sortAs, sortskip: function (b) { later[b.dataset.v] = 1; sortSheet(); },
   sortdel: function (b) { if (!sure(b, 'Tap again to delete')) return; b.disabled = true; run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); stale = true; sortSheet(); }, function (e) { shut(); toast(msg(e)); }); },
   leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
@@ -924,6 +956,8 @@ var ACT = {
     if (!sure(b, 'Tap again to delete for good')) return; b.disabled = true;
     run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); D.res = null; shut(); draw(); toast('Deleted'); }, function (e) { b.disabled = false; toast(msg(e)); });
   },
+  closeup: function (b) { var p = item(b.dataset.v); if (p) bigView(p, b.dataset.w ? '<button data-do="wornsee" data-v="' + b.dataset.w + '">Back to the outfit</button>' : ''); },
+  wornsee: function (b) { wornSee(b.dataset.v); }, wornmake: function (b) { wornMake(b.dataset.v); }, tome: function () { shut(); tab = 'me'; draw(); scrollTo(0, 0); },
   unwear: function (b) {
     if (!sure(b, 'Tap again to remove it')) return; b.disabled = true;
     run('removeWear', b.dataset.v).then(function () { S.wears = S.wears.filter(function (w) { return w.id !== b.dataset.v; }); draw(); toast('Removed. That outfit is free again'); }, function (e) { b.disabled = false; toast(msg(e)); });
@@ -968,7 +1002,7 @@ document.addEventListener('change', function (ev) {
     var warn = '';
     shrink(t.files[0]).then(function (p) {
       return (S.settings.hasKey ? readLook(p.photo).then(function (l) { p.look = l; }, function (e) { warn = msg(e); }) : Promise.resolve()).then(function () { return run('saveMe', p); }).then(function (s) {
-        S.settings = s; thumbs.me = p.thumb; if (D.res) D.res.outfits.forEach(function (o) { o.image = ''; }); if (tab === 'me') draw(); toast(warn || 'Your photo is saved');
+        S.settings = s; thumbs.me = p.thumb; wornPic = {}; if (D.res) D.res.outfits.forEach(function (o) { o.image = ''; }); if (tab === 'me') draw(); toast(warn || 'Your photo is saved');
       });
     }).catch(function (e) { toast(msg(e)); });
   }
