@@ -187,7 +187,7 @@ function vLook(o, i) {
         (o.image ? '<button class="btn quiet small" data-do="flip" data-i="' + i + '">' + (o.flat ? 'Show on me' : 'Show pieces') + '</button>'
           : '<button class="btn quiet small" data-do="onme" data-i="' + i + '"' + (o.making ? ' disabled' : '') + '>' + (o.making ? 'Dressing you' : 'See it on me') + '</button>') + '</div>' +
         '<div style="display:flex;gap:22px;margin:6px 2px -6px"><button class="link" data-do="nope" data-i="' + i + '">Not for me</button>' +
-        (o.image ? '<button class="link" data-do="again" data-i="' + i + '"' + (o.making ? ' disabled' : '') + '>' + (o.making ? 'Making a new picture' : 'New picture') + '</button>' : '') + '</div>') + '</article>';
+        (o.image ? '<button class="link" data-do="again" data-i="' + i + '"' + (o.making ? ' disabled' : '') + '>' + (o.making ? 'Making a new picture' : 'New picture') + '</button>' + (FACE === '' ? '<button class="link" data-do="tome">Not your face?</button>' : '') : '') + '</div>') + '</article>';
 }
 var GROUPS = [['suit', 'Suits'], ['Dress shirt', 'Dress shirts'], ['Casual shirt', 'Casual shirts'], ['Polo', 'Polos'], ['T-shirt', 'T-shirts'], ['layer', 'Jackets and hoodies'], ['bottom', 'Pants'], ['shoes', 'Shoes'], ['coat', 'Coats'], ['socks', 'Socks'], ['belt', 'Belts'], ['tie', 'Ties'], ['hat', 'Hats'], ['watch', 'Watches'], ['extra', 'Accessories']];
 var BLAZER = 'Blazer or suit jacket';
@@ -309,7 +309,7 @@ var AISTEP = 'dress-me-up-aistep';
 function out(u, t) { return '<a class="btn" target="_blank" rel="noopener noreferrer" href="' + u + '">' + t + '</a>'; }
 function list(a) { return '<ol class="steps">' + a.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>'; }
 var AIGUIDE = [
-  ['What AI adds', function () { return '<p>Dress Me Up works without AI. With your own Google AI key it can also:</p><ul class="steps"><li><b>Sort your photos</b> by itself, about 1 cent or less each.</li><li><b>Show an outfit on you</b>, about 5 to 7 cents a picture.</li><li><b>Pick outfits as an AI stylist</b>, about 2 to 3 cents each time. This stays off until you turn it on.</li></ul>' +
+  ['What AI adds', function () { return '<p>Dress Me Up works without AI. With your own Google AI key it can also:</p><ul class="steps"><li><b>Sort your photos</b> by itself, about 1 cent or less each.</li><li><b>Show an outfit on you</b>, about 6 to 8 cents a picture.</li><li><b>Pick outfits as an AI stylist</b>, about 2 to 3 cents each time. This stays off until you turn it on.</li></ul>' +
     '<p>Google charges you directly, from credit you buy up front. The smallest amount is $5. You need to be 18 or older.</p><p class="soft">Your clothing photos, and your own photo if you add one, are then sent to Google AI.</p>'; }],
   ['Get your key', function () { return list(['Tap the button below. Google AI Studio opens.', 'Sign in with your own Gmail. Work and school accounts are often blocked.', 'Accept the terms. Google then makes a key for you. If you see none, tap <b>Create API key</b>.', 'Tap the key and copy it.', 'Come back to this app.']) +
     out('https://aistudio.google.com/apikey', 'Open Google AI Studio') + '<p class="note bad" style="margin-top:14px">Treat the key like a bank card. Never send it to anyone or show it in a screenshot. Whoever has it spends your money.</p>'; }],
@@ -332,12 +332,12 @@ function wornSheet(id, look) {
   var w = S.wears.filter(function (x) { return x.id === id; })[0]; if (!w) return;
   var s = S.settings, l = wornIds(w).map(item).filter(Boolean), gone = w.pieces.length - l.length, whole_ = l.some(function (p) { return p.slot === 'top'; }) && l.some(function (p) { return p.slot === 'bottom'; });
   open_(head((w.event || 'Outfit') + ', ' + nice(w.date)) + '<div id="wornsheet" data-v="' + id + '">' +
-    (wornPic[id] ? '<img class="onme" alt="You wearing this outfit" src="' + wornPic[id] + '">'
+    (wornPic[id] ? '<img class="onme" alt="You wearing this outfit" src="' + wornPic[id] + '"><button class="link" data-do="wornmake" data-again="1" data-v="' + id + '">New picture, about 6 to 8 cents</button>'
       : wornMaking[id] ? '<div class="note">Dressing you. This takes up to a minute. You can close this and come back.</div>'
       : look ? '<div class="note">Looking for your picture</div>'
       : !whole_ ? '<div class="note">The shirt or pants of this outfit are no longer in your closet, so it cannot be shown on you.</div>'
       : !s.hasMe || !s.hasKey ? '<div class="note">' + (!s.hasMe ? 'To see it on you, first add your photo under Me.' : 'To see it on you, first turn on AI.') + '<button class="btn small" style="margin-top:12px" data-do="' + (!s.hasMe ? 'tome">Go to Me' : 'aiguide">Set up AI') + '</button></div>'
-      : '<div class="note">There is no picture of you in this outfit yet.<button class="btn small" style="margin-top:12px" data-do="wornmake" data-v="' + id + '">Make the picture</button><p class="soft" style="margin:8px 0 0">Costs about 5 to 7 cents with Google AI.</p></div>') +
+      : '<div class="note">There is no picture of you in this outfit yet.<button class="btn small" style="margin-top:12px" data-do="wornmake" data-v="' + id + '">Make the picture</button><p class="soft" style="margin:8px 0 0">Costs about 6 to 8 cents with Google AI.</p></div>') +
     '<div class="grid" style="margin-top:14px">' + l.map(function (p) { return '<button class="pc" data-do="closeup" data-v="' + p.id + '" data-w="' + id + '" aria-label="' + esc(p.name) + '">' + tile(p.id) + '<span>' + esc(p.name) + '</span></button>'; }).join('') + '</div>' +
     (gone ? '<p class="soft">' + (gone === 1 ? 'One piece is' : gone + ' pieces are') + ' no longer in your closet.</p>' : '') + '</div>', 'view');
 }
@@ -348,16 +348,16 @@ function wornSee(id) {
   wornSheet(id, true); var key = 'look:' + wornIds(w).sort().join('+');
   run('getPhotos', [key]).then(function (r) { if (r[key]) wornPic[id] = 'data:image/jpeg;base64,' + r[key]; if (wornOpen(id)) wornSheet(id); }, function (e) { if (wornOpen(id)) shut(); toast(msg(e)); });
 }
-function wornMake(id) {
+function wornMake(id, again) {
   var w = S.wears.filter(function (x) { return x.id === id; })[0]; if (!w || wornMaking[id]) return;
-  wornMaking[id] = 1; wornSheet(id);
-  makeLook(wornIds(w)).then(function (d) { delete wornMaking[id]; wornPic[id] = 'data:image/jpeg;base64,' + d; if (wornOpen(id)) wornSheet(id); else toast('Your picture is ready under Worn'); },
-    function (e) { delete wornMaking[id]; if (wornOpen(id)) shut(); toast(msg(e)); });
+  var old = wornPic[id]; delete wornPic[id]; wornMaking[id] = 1; wornSheet(id);
+  makeLook(wornIds(w), again).then(function (d) { delete wornMaking[id]; wornPic[id] = 'data:image/jpeg;base64,' + d; if (wornOpen(id)) wornSheet(id); else toast('Your picture is ready under Worn'); },
+    function (e) { delete wornMaking[id]; if (old) wornPic[id] = old; if (wornOpen(id)) shut(); toast(msg(e)); });
 }
 function vMe() {
-  var s = S.settings;
+  var s = S.settings; loadFace();
   return '<h1>Me</h1><div class="cols"><div class="panel"><div class="me">' + (src('me') ? '<img alt="Your photo" src="' + src('me') + '">' : '<i>' + ic('me') + '</i>') + '<div><p>' + (s.hasMe ? 'This is the photo the app dresses.' : 'Add one full-length photo of yourself, facing the camera, head to shoes.') + '</p>' +
-    '<label class="btn quiet small filebtn">' + (s.hasMe ? 'Change photo' : 'Add my photo') + '<input type="file" id="mefile" accept="image/*"></label></div></div>' +
+    '<label class="btn quiet small filebtn">' + (s.hasMe ? 'Change photo' : 'Add my photo') + '<input type="file" id="mefile" accept="image/*"></label></div></div>' + faceBox() +
     '<label for="look">What suits you</label><textarea id="look" rows="3" maxlength="600" placeholder="Medium skin, dark hair. I like navy, no yellow. Slim fit.">' + esc(s.look) + '</textarea><p class="soft" style="margin-top:6px">Used by the AI stylist.</p><button class="btn small" data-do="savelook">Save</button></div>' +
     '<div class="panel"><h2>No repeats</h2><label for="mon">Rest an outfit for</label><select id="mon">' + [1, 2, 3, 4, 5, 6, 9, 12].map(function (n) { return '<option value="' + n + '"' + (s.months === n ? ' selected' : '') + '>' + months(n) + '</option>'; }).join('') + '</select>' +
     '<label class="check"><input type="checkbox" id="strict"' + (s.strict ? ' checked' : '') + '><span>Also rest every shirt, sweater and jacket on its own. Needs a big closet.</span></label></div>' +
@@ -492,7 +492,7 @@ function forecast(date) {
 
 /* ---------- Google AI (only with your key) ---------- */
 /* If Google retires one of these models, change its name here. */
-var TEXT_MODEL = 'gemini-3.8-flash', IMAGE_MODEL = 'gemini-nano-banana-2.1', KEY = '';
+var TEXT_MODEL = 'gemini-3.8-flash', IMAGE_MODEL = 'gemini-nano-banana-3', OLDER_MODEL = 'gemini-nano-banana-2.1', KEY = '';
 function google_(body, key) {
   body.store = false; /* tells Google not to keep the request */
   return (key ? Promise.resolve(key) : KEY ? Promise.resolve(KEY) : run('getKey').then(function (k) { KEY = k; return k; })).then(function (k) {
@@ -504,7 +504,7 @@ function google_(body, key) {
       if (r.status === 401 || r.status === 403 || /api key/i.test(m)) throw new Error('Google did not accept the AI key. Check it under Me.');
       if (r.status === 429) throw new Error('Google AI refused: the limit is reached or billing is off for this key.');
       if (r.status >= 500) throw new Error('Google AI is busy right now.');
-      if (r.status !== 200) throw new Error('Google AI answered: ' + (m || 'error ' + r.status));
+      if (r.status !== 200) { var bad_ = new Error('Google AI answered: ' + (m || 'error ' + r.status)); bad_.gone = r.status === 404 || (r.status === 400 && /model/i.test(m) && /not found|not supported|does not exist|unknown/i.test(m)); throw bad_; }
       if (j.status && j.status !== 'completed') throw new Error('Google AI did not finish' + (m ? ': ' + m : '.'));
       return j;
     });
@@ -545,25 +545,42 @@ function shirtRule(l) {
   return tucked(l) ? 'The shirt is neatly tucked into the pants. ' : 'The shirt is worn untucked: it hangs loose over the waistband, its full hem is visible, and it covers the top of the pants and any belt. Do not tuck it in, not even partly at the front. ';
 }
 /* A picture of you in these pieces. One already made is shown again for free. */
+/* A close-up of the face, kept beside the pictures of you. null: not looked up yet, '': none */
+var FACE = null, faceAsk = false;
+function loadFace() {
+  if (FACE !== null || faceAsk || !S.settings.hasMe) return; faceAsk = true;
+  run('getPhotos', ['look:face']).then(function (r) { faceAsk = false; FACE = r['look:face'] || ''; if (tab === 'me' && S && !$('dlg').open) { var x = $('facebox'); if (x) x.outerHTML = faceBox(); } }, function () { faceAsk = false; });
+}
+function faceBox() {
+  if (!S.settings.hasMe) return '';
+  return '<div class="me" id="facebox">' + (FACE ? '<img alt="Your face" src="data:image/jpeg;base64,' + FACE + '">' : '<i>' + ic('me') + '</i>') + '<div><p>' + (FACE ? 'Your face photo. The AI copies your face from this.' : '<b>Add a face photo</b> so pictures look like you. Face the camera in daylight, nothing covering it, with your glasses on if you wear them.') + '</p>' +
+    '<label class="btn quiet small filebtn">Take a photo<input type="file" data-face accept="image/*" capture="user"></label><label class="btn quiet small filebtn" style="margin-top:8px">' + 'Choose a photo<input type="file" data-face accept="image/*"></label></div></div>';
+}
+function picture(input) {
+  function ask(m) { return google_({ model: m, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '2K' } }); }
+  return ask(IMAGE_MODEL).catch(function (e) { if (e.gone) return ask(OLDER_MODEL); throw e; }); /* only if Google does not offer the newer model to this key: nothing was charged */
+}
 function makeLook(ids, again) {
   var key = ids.slice().sort().join('+'), list = ids.map(item).filter(function (o) { return o && (o.slot !== 'extra' || section(o) === 'watch'); });
   return (again ? Promise.resolve({}) : run('getPhotos', ['look:' + key])).then(function (r) {
     if (r['look:' + key]) return r['look:' + key];
-    return run('getPhotos', ['me'].concat(list.map(function (o) { return o.id; }))).then(function (ph) {
+    return run('getPhotos', ['me', 'look:face'].concat(list.map(function (o) { return o.id; }))).then(function (ph) {
       if (!ph.me) throw new Error('Add your photo under Me first.');
-      var input = [txt('Photo of the man to dress:'), img(ph.me)];
+      var face = FACE = ph['look:face'] || '';
+      var input = [txt('Photo A, the person to dress, for body and height:'), img(ph.me)]; if (face) input.push(txt('Photo B, a close-up of the same person. This is how the face really looks:'), img(face));
       list.forEach(function (o, i) { if (ph[o.id]) input.push(txt('Piece ' + (i + 1) + ', ' + (o.slot === 'extra' ? 'Watch' : o.type) + ' (' + o.name + '):'), img(ph[o.id])); });
-      input.push(txt('Make one realistic full-length photo of this same man, standing and facing the camera, fully dressed in exactly these ' + list.length + ' pieces instead of what he wears now. ' +
-        'Keep his face, hair, beard, skin tone, age, height and body shape exactly as they are: do not slim, retouch or flatter him. Copy each piece faithfully: its color, pattern, fabric, buttons and logos. Normal, natural fit. ' +
+      input.push(txt('Make one realistic full-length photo of this same person, standing and facing the camera, fully dressed in exactly these ' + list.length + ' pieces instead of the clothes in the photos. ' +
+        'Most important: it must be recognizably the same person. ' + (face ? 'Copy the face from photo B exactly' : 'Copy the face from photo A exactly') + ': the shape of the face, eyes, eyebrows, nose, mouth, ears, hairline, hair length and color, beard or stubble, wrinkles, skin tone, and the same glasses if there are any. ' +
+        'Do not beautify, slim, retouch, age or make younger, and do not replace it with a similar-looking face. Keep a relaxed, natural expression. ' + (face ? 'Take body shape and height from photo A. ' : 'Keep the body shape and height. ') + 'Leave out phones and anything else in the hands. Copy each piece faithfully: its color, pattern, fabric, buttons and logos. Normal, natural fit. ' +
         (list.some(function (o) { return o.slot === 'coat' || o.slot === 'layer'; }) ? 'Wear jackets and coats open so the shirt shows. ' : '') +
         shirtRule(list) +
-        (list.some(function (o) { return o.slot === 'extra'; }) ? 'He wears the watch on his left wrist, at its real, small size. A long sleeve may cover part of it. ' : '') +
+        (list.some(function (o) { return o.slot === 'extra'; }) ? 'The watch goes on the left wrist, at its real, small size. A long sleeve may cover part of it. ' : '') +
         'If no shoes are listed, use plain dark shoes. Add no other clothing or accessories. Plain light gray studio background, soft daylight, head to shoes in the frame.'));
-      return google_({ model: IMAGE_MODEL, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '1K' } });
+      return picture(input);
     }).then(function (j) {
       var p = blocks(j, 'image').pop();
       if (!p || !p.data) throw new Error('Google AI did not make a picture this time. Try again, or use a clearer full-length photo of yourself.');
-      return load('data:' + (p.mime_type || 'image/png') + ';base64,' + p.data).then(function (im) { return paint(im, 1100).then(function (c) { return fit(c, 1100).d; }); });
+      return load('data:' + (p.mime_type || 'image/png') + ';base64,' + p.data).then(function (im) { return paint(im, 1600).then(function (c) { return fit(c, 1600).d; }); });
     }).then(function (d) { run('saveLook', key, d).catch(function () {}); return d; });
   });
 }
@@ -964,13 +981,13 @@ var ACT = {
   savefile: function () { navigator.share({ files: [ready_] }).then(function () { shut(); backedUp(); }, function () {}); },
   putback: function (b) {
     b.disabled = true; b.textContent = 'Opening the backup'; var k = opened;
-    (here ? Promise.resolve() : redeem()).then(function () { return putBackup(k); }).then(function () { if (location.hash) history.replaceState(null, '', location.pathname); keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
+    (here ? Promise.resolve() : redeem()).then(function () { return putBackup(k); }).then(function () { if (location.hash) history.replaceState(null, '', location.pathname); keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; FACE = null; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
       function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
   },
-  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
+  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; FACE = null; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
   sorthand: function () { later = {}; sortSheet(); }, sortas: sortAs, sortskip: function (b) { later[b.dataset.v] = 1; sortSheet(); },
   sortdel: function (b) { if (!sure(b, 'Tap again to delete')) return; b.disabled = true; run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); stale = true; sortSheet(); }, function (e) { shut(); toast(msg(e)); }); },
-  leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
+  leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; FACE = null; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
   event: function (b) { D.event = b.dataset.v; draw(); },
   newevent: eventSheet,
   addevent: function () {
@@ -1032,7 +1049,7 @@ var ACT = {
     run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); D.res = null; shut(); draw(); toast('Deleted'); }, function (e) { b.disabled = false; toast(msg(e)); });
   },
   closeup: function (b) { var p = item(b.dataset.v); if (p) bigView(p, b.dataset.w ? '<button data-do="wornsee" data-v="' + b.dataset.w + '">Back to the outfit</button>' : ''); },
-  wornsee: function (b) { wornSee(b.dataset.v); }, wornmake: function (b) { wornMake(b.dataset.v); }, tome: function () { shut(); tab = 'me'; draw(); scrollTo(0, 0); },
+  wornsee: function (b) { wornSee(b.dataset.v); }, wornmake: function (b) { wornMake(b.dataset.v, !!b.dataset.again); }, tome: function () { shut(); tab = 'me'; draw(); scrollTo(0, 0); },
   unwear: function (b) {
     if (!sure(b, 'Tap again to remove it')) return; b.disabled = true;
     run('removeWear', b.dataset.v).then(function () { S.wears = S.wears.filter(function (w) { return w.id !== b.dataset.v; }); draw(); toast('Removed. That outfit is free again'); }, function (e) { b.disabled = false; toast(msg(e)); });
@@ -1078,11 +1095,18 @@ document.addEventListener('change', function (ev) {
   if (t.id === 'ai') { if (!keep(STYLIST, t.checked ? 'on' : '')) { t.checked = false; toast('This browser cannot save that choice'); } $('aisay').textContent = aiSay(); }
   if (t.id === 'strict') save({ strict: t.checked }, t.checked ? 'Shirts and jackets rest too' : 'Only full outfits rest');
   if (t.id === 'e_type' && S.types[t.value]) { $('e_dress').value = S.types[t.value].dress; $('e_warm').value = S.types[t.value].warm; }
+  if (t.dataset.face !== undefined && t.files[0]) {
+    toast('Saving your face photo');
+    shrink(t.files[0]).then(function (p) { return run('saveLook', 'face', p.photo).then(function (ok) { if (!ok) throw new Error('That photo could not be saved. Try another one.'); FACE = p.photo; if (tab === 'me') draw(); toast('Saved. New pictures use it. For an old one, tap New picture'); }); }).catch(function (e) { toast(msg(e)); });
+    t.value = '';
+  }
   if (t.id === 'mefile' && t.files[0]) {
     toast('Saving your photo');
     var warn = '';
     shrink(t.files[0]).then(function (p) {
-      return (S.settings.hasKey ? readLook(p.photo).then(function (l) { p.look = l; }, function (e) { warn = msg(e); }) : Promise.resolve()).then(function () { return run('saveMe', p); }).then(function (s) {
+      return (S.settings.hasKey ? readLook(p.photo).then(function (l) { p.look = l; }, function (e) { warn = msg(e); }) : Promise.resolve()).then(function () { return run('getPhotos', ['look:face']); }).then(function (f) {
+        return run('saveMe', p).then(function (s) { return !f['look:face'] ? s : run('saveLook', 'face', f['look:face']).then(function () { FACE = f['look:face']; return s; }, function () { FACE = null; warn = 'Your photo is saved. Add your face photo again'; return s; }); });
+      }).then(function (s) {
         S.settings = s; thumbs.me = p.thumb; wornPic = {}; if (D.res) D.res.outfits.forEach(function (o) { o.image = ''; }); if (tab === 'me') draw(); toast(warn || 'Your photo is saved');
       });
     }).catch(function (e) { toast(msg(e)); });
