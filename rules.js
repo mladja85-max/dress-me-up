@@ -356,19 +356,20 @@ function ruleOutfits_(ctx, want, taken) {
       if (hit_([pc_(t), pc_(b)], ctx.blocked, ctx.strict)) return;
       var s = tb + base(b) + dark(b) + colorFit_(t.color, b.color) * 1.3 - (busy_(t) && busy_(b) ? 3 : 0) - Math.abs(t.dress - b.dress);
       [false, true].forEach(function (wantBlazer) {
-        var L = best_(layers.filter(function (l) { return blazer_(l) === wantBlazer; }), function (l) {
+        var fits = 0;
+        layers.filter(function (l) { return blazer_(l) === wantBlazer; }).forEach(function (l) { var v = score(l); if (v > 0) { fits++; done.push({ top: t, bottom: b, layer: l, score: s + v }); } });
+        if (!fits && !wantBlazer) done.push({ top: t, bottom: b, score: s - (ev.blazer >= 4 ? 3 : 0) });
+        function score(l) {
           if (!fitsTogether_({ top: t, bottom: b, layer: l })) return -1e9;
           if (hit_([pc_(t), pc_(b), pc_(l)], ctx.blocked, ctx.strict)) return -1e9;
           if (/tuxedo/i.test(l.name) && !ev.formal) return -1e9;
           var suit = l.set && l.set === b.set, v = base(l) + dark(l) + colorFit_(l.color, t.color) - Math.abs(l.dress - b.dress);
           v += suit ? 4 : (wantBlazer && l.color === b.color ? (l.dress >= 4 ? 1 : -1) : colorFit_(l.color, b.color));
           /* half of a suit with other pants looks like a mistake */
-          if (wantBlazer && !l.set && /\bsuit\b|tuxedo/i.test(l.name) && l.color !== b.color) v -= 3;
+          if (wantBlazer && !l.set && /\bsuit\b|tuxedo/i.test(l.name) && l.color !== b.color) return -1e9;
           v += (wantBlazer ? ev.blazer : 0) + (needLayer ? 3 : (wx.hi > 74 ? -4 : -1.5)) - (busy_(l) && (busy_(t) || busy_(b)) ? 2 : 0);
           return v;
-        });
-        if (L.item && L.score > 0) done.push({ top: t, bottom: b, layer: L.item, score: s + L.score });
-        else if (!wantBlazer) done.push({ top: t, bottom: b, score: s - (ev.blazer >= 4 ? 3 : 0) });
+        }
       });
     });
   });
@@ -376,31 +377,48 @@ function ruleOutfits_(ctx, want, taken) {
 
   var chosen = [];
   var cap = ev.suits === undefined ? 99 : ev.suits;
+  /* The three should look different. A jacket or sweater that is already in another look loses many points, a shirt or pants of the same color a few.
+     It still comes back when there is nothing else that fits. */
+  var seen = {}; (ctx.seen || []).forEach(function (id) { seen[id] = 1; });
+  var alike = function (o, others) {
+    var v = (o.layer && seen[o.layer.id] ? 5 : 0) + (seen[o.top.id] ? 1.5 : 0);
+    others.forEach(function (c) {
+      if (o.layer && c.layer === o.layer) v += 9; else if (o.layer && c.layer && o.layer.color === c.layer.color) v += 1;
+      if (c.top.color === o.top.color) v += 3;
+      if (c.bottom.color === o.bottom.color) v += 1.5;
+    });
+    return v;
+  };
   /* first: no shared top or pants between the three. then: only new pairs. last: more suits than the event likes, if nothing else is left */
   [[true, true], [false, true], [false, false]].forEach(function (pass) {
-    done.forEach(function (o) {
-      if (chosen.length >= want || chosen.indexOf(o) >= 0) return;
-      var others = chosen.concat(taken || []);
-      if (pass[1] && blazer_(o.layer) && others.filter(function (c) { return blazer_(c.layer); }).length >= cap) return;
-      if (others.some(function (c) { return (c.top === o.top && c.bottom === o.bottom) || (pass[0] && (c.top === o.top || c.bottom === o.bottom)); })) return;
-      chosen.push(o);
-    });
+    while (chosen.length < want) {
+      var others = chosen.concat(taken || []), suits = others.filter(function (c) { return blazer_(c.layer); }).length, top = null, max = -1e9;
+      done.forEach(function (o) {
+        if (o.score <= max) return; /* it can only lose points from here */
+        if (pass[1] && blazer_(o.layer) && suits >= cap) return;
+        if (others.some(function (c) { return (c.top === o.top && c.bottom === o.bottom) || (pass[0] && (c.top === o.top || c.bottom === o.bottom)); })) return;
+        var v = o.score - alike(o, others); if (v > max) { max = v; top = o; }
+      });
+      if (!top) break;
+      chosen.push(top);
+    }
   });
   if (cap < 3) chosen = chosen.filter(function (o) { return !blazer_(o.layer); }).concat(chosen.filter(function (o) { return blazer_(o.layer); })); /* the suit comes last */
-  chosen.forEach(function (o) { finish_(o, ctx, shoes, g); o.why = why_(o, wx); });
+  ctx.used = {}; (taken || []).forEach(function (o) { pieces_(o).forEach(function (p) { ctx.used[p.id] = 1; }); });
+  chosen.forEach(function (o) { finish_(o, ctx, shoes, g); pieces_(o).forEach(function (p) { ctx.used[p.id] = 1; }); o.why = why_(o, wx); });
   return { outfits: chosen, relaxed: relaxed, noTops: !tops.length, noBottoms: !bottoms.length };
 }
 
 /** Adds shoes, belt, socks, tie, coat and hat to a top + pants + layer. */
 function finish_(o, ctx, shoes, g) {
-  var ev = ctx.event, wx = ctx.weather, r = function () { return ctx.random(); };
+  var ev = ctx.event, wx = ctx.weather, r = function () { return ctx.random(); }, again = function (x, n) { return ctx.used && ctx.used[x.id] ? n : 0; }; /* already in another of the three looks */
   if (!o.shoes) o.shoes = best_(shoes.filter(function (s) { return fitsTogether_({ top: o.top, bottom: o.bottom, layer: o.layer, shoes: s }); }), function (s) {
     var c = leather_(s.color), v = -Math.abs(s.dress - o.bottom.dress) * 1.5 + r() + (s.color === 'white' ? 0.5 : colorFit_(c, o.bottom.color));
     if (c === 'brown' && o.bottom.color === 'black') v -= 2;
     if (o.layer && o.layer.type === 'Blazer or suit jacket' && s.type === 'Dress shoes') v += 2;
     if (ev.dark && c !== 'black') v -= 3;
     if (wx.rain > 60 && s.type === 'Boots') v += 1;
-    return v;
+    return v - again(s, 1);
   }).item;
   var smart = (o.bottom.dress + o.top.dress) / 2;
   if (!o.belt && ['Sweatpants', 'Shorts'].indexOf(o.bottom.type) < 0) o.belt = best_(g('belt'), function (b) {
@@ -414,13 +432,13 @@ function finish_(o, ctx, shoes, g) {
   }).item;
   if (!o.tie && ev.tie > 0 && o.layer && o.layer.type === 'Blazer or suit jacket' && o.top.type === 'Dress shirt') {
     var t = best_(g('tie'), function (x) {
-      if (bow_(x) && !ev.formal) return -1e9; /* bow ties are for weddings and formal events */
-      return ev.tie + (bow_(x) ? (/tuxedo/i.test(o.layer.name) ? 6 : -4) : 0) + colorFit_(x.color, o.top.color) + colorFit_(x.color, o.layer.color) * 0.7 - (busy_(x) && busy_(o.top) ? 2 : 0)
+      if (bow_(x) && !(ev.formal && /tuxedo/i.test(o.layer.name))) return -1e9; /* a bow tie only with a tuxedo, at weddings and formal events */
+      return ev.tie + (bow_(x) ? 6 : 0) + colorFit_(x.color, o.top.color) + colorFit_(x.color, o.layer.color) * 0.7 - (busy_(x) && busy_(o.top) ? 2 : 0) - again(x, 3)
         + (ev.dark && DARK.indexOf(x.color) < 0 ? -9 : 0) + r();
     });
-    if (t.item && t.score > 0) o.tie = t.item;
+    if (t.item && t.score + again(t.item, 3) > 0) o.tie = t.item;
   }
-  if (!o.coat && wx.hi < 50) o.coat = best_(g('coat'), function (c) { return -Math.abs(c.dress - smart) + colorFit_(c.color, o.bottom.color) * 0.5 + r(); }).item;
+  if (!o.coat && wx.hi < 50) o.coat = best_(g('coat'), function (c) { return -Math.abs(c.dress - smart) + colorFit_(c.color, o.bottom.color) * 0.5 + r() - again(c, 3); }).item;
   if (!o.hat && ev.hi <= 3) { var h = best_(g('hat'), function (x) { return colorFit_(x.color, o.top.color) + r(); }); if (h.item && h.score > 1) o.hat = h.item; }
 }
 
@@ -459,7 +477,7 @@ function aiRequest_(ctx, details) {
       (look ? '\nAbout him: ' + look : '') +
       '\n\nHis clothes (number | type | name | color | pattern | dressiness 1 lounge to 5 formal | warmth 1 to 3):\n' + list.join('\n') +
       (not.length ? '\n\nNever put these pairs together, he wore them recently or dislikes them:\n' + not.join(', ') : '') +
-      '\n\nGive 5 different outfits, best first, each with a different top + pants pair. Each needs exactly one top (T-shirt, Polo, Casual shirt or Dress shirt), one bottom and one pair of shoes. ' +
+      '\n\nGive 5 different outfits, best first, each with a different top + pants pair. Make them clearly different from each other: a different jacket, shirt color and tie each time, as long as he has others that fit the event. Each needs exactly one top (T-shirt, Polo, Casual shirt or Dress shirt), one bottom and one pair of shoes. ' +
       'Add at most one each of layer, coat, tie, belt, socks, hat when they fit the event, weather and season. Below 50F include a coat or warm layer if he has one. A suit jacket goes only with the pants of the same suit. Match belt to shoes. ' +
       'reason: one or two short, plain sentences on why it works for this event and for him. Do not mention item numbers.',
     schema: obj_({ outfits: { type: 'array', items: obj_({ items: { type: 'array', items: { type: 'integer' } }, reason: { type: 'string' } }) } })
@@ -481,7 +499,10 @@ function aiOutfits_(ctx, answer, order) {
     if (blazer_(o.layer) && out.filter(function (p) { return blazer_(p.layer); }).length >= cap) return;
     o.why = String(x.reason).slice(0, 320); o.ai = true; out.push(o);
   });
-  return out.slice(0, 3);
+  /* the best three, but one with a jacket or shirt that is already there waits behind the others */
+  var pick = [], wait = [];
+  out.forEach(function (o) { (pick.some(function (p) { return (o.layer && p.layer === o.layer) || p.top === o.top; }) ? wait : pick).push(o); });
+  return pick.concat(wait).slice(0, 3);
 }
 
 /**
@@ -498,8 +519,10 @@ function suggest(r) {
   read_('Not for me', SKIP_COLS).forEach(function (k) { skips[k.key] = 1; });
   (r.shown || []).forEach(function (k) { skips[k] = 1; });
   var wx = weather_(r.date, r.weather);
+  /* a suit jacket whose own pants are not in the closet at all may go with other pants, or it would never be worn */
+  all.forEach(function (o) { if (blazer_(o) && o.set && !all.some(function (p) { return p.slot === 'bottom' && p.set === o.set; })) o.set = ''; });
   var ctx = { event: ev, date: r.date, weather: wx, items: all.filter(function (o) { return o.status === 'ready' && o.slot && seasonOk_(o, wx, r.date); }),
-    blocked: blockedMap_(wears, r.date, s.months, s.strict), strict: s.strict, skips: skips, lastWorn: last, random: Math.random };
+    seen: (r.seen || []).slice(0, 300), blocked: blockedMap_(wears, r.date, s.months, s.strict), strict: s.strict, skips: skips, lastWorn: last, random: Math.random };
   var got = [], notes = [];
   if (r.ask && s.hasKey && ctx.items.length) return { ask: aiRequest_(ctx, String(r.details || '').slice(0, 500)) };
   if (r.ai) got = aiOutfits_(ctx, r.ai, r.order || []);

@@ -31,23 +31,29 @@ function readInvite(t) {
   var m = /#i=([\w-]+)/.exec(t); if (!m) return null;
   try { var a = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).split('|'); return goodLink(a[0]) && /^[0-9a-f-]{13}\.[0-9a-f]{32}$/.test(a[1]) ? a : null; } catch (e) { return null; }
 }
+/* Every request has a time limit, until the last byte is in. Without one, a stalled connection keeps the app waiting forever. */
+function timed(url, o, sec) {
+  var c = new AbortController(), late = false, t = setTimeout(function () { late = true; c.abort(); }, sec * 1000); o.signal = c.signal;
+  return fetch(url, o).then(function (r) { return r.text().then(function (x) { clearTimeout(t); return { status: r.status, text: x }; }); }).catch(function (e) { clearTimeout(t); throw late ? new Error('SLOW') : e; });
+}
 /* asks the owner's script to use up the invitation. Nothing else is sent. */
 function redeem() {
   if (kept(PASS)) return Promise.resolve();
   var a = readInvite(invited), d = kept(SELF); if (!a) return Promise.reject(new Error('You need an invitation to start.'));
   if (!d) { d = newId(); keep(SELF, d); }
-  return fetch(a[0], { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: 'redeem', args: [a[1], d] }) }).then(function (r) { return r.json(); })
+  return timed(a[0], { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: 'redeem', args: [a[1], d] }) }, 40).then(function (r) { return JSON.parse(r.text); })
     .catch(function () { throw new Error('The invitation could not be checked. Check your internet and try again.'); }).then(function (j) {
       if (j.v === true) { invited = ''; keep(PASS, '1'); return; }
       throw new Error(j.e === 'USED' ? 'This invitation was already used on another device. Ask for a new one.' : j.e === 'NOINVITE' ? 'This invitation is no longer good. Ask for a new one.' : 'Invitations are not switched on yet. Ask the person who invited you.');
     });
 }
 function send(fn, args, tries) {
-  return fetch(link, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: code, fn: fn, args: args }) }).then(function (r) { return r.text(); }).then(function (t) {
-    try { return JSON.parse(t); } catch (e) { throw new Error('PAGE'); }
+  return timed(link, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: code, fn: fn, args: args }) }, fn === 'suggest' || fn === 'boot' ? 30 : 60).then(function (r) {
+    try { return JSON.parse(r.text); } catch (e) { throw new Error('PAGE'); }
   }).catch(function (e) {
     /* only questions are asked again; anything that saves is not, so nothing is saved twice */
-    if (tries > 0 && /^(boot|get)/.test(fn)) return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return send(fn, args, tries - 1); });
+    if (tries > (fn === 'suggest' ? 1 : 0) && /^(boot|get|suggest)/.test(fn)) return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return send(fn, args, tries - 1); });
+    if (e.message === 'SLOW') throw new Error(/^(boot|get|suggest|invites)/.test(fn) ? 'Your closet took too long to answer. Check your internet and try again.' : 'Your closet took too long to answer. Close and reopen the app to see if it was saved before you try again.');
     throw new Error(e.message === 'PAGE' ? 'Your Google script did not answer. Check that it is deployed with access set to Anyone.' : 'No connection to your closet. Check your internet and try again.');
   });
 }
@@ -155,7 +161,7 @@ function vDress() {
     '<div class="row"><div><label for="d1">Date</label><input type="date" id="d1" value="' + D.date + '"></div>' +
     '<div><label for="d2">Details</label><input id="d2" maxlength="300" placeholder="Outdoors" value="' + esc(D.details) + '"></div></div>' +
     (S.settings.hasKey ? '<label class="check pick"><input type="checkbox" role="switch" id="ai"' + (stylist() ? ' checked' : '') + '><span><b>AI stylist</b><span class="soft" id="aisay">' + aiSay() + '</span></span></label>' : '') +
-    '<button class="btn" style="margin:18px 0 24px" data-do="go"' + (D.busy ? ' disabled' : '') + '>' + (D.busy ? 'Going through your closet' : 'Dress me') + '</button></section><div id="res">' + vRes() + '</div></div>';
+    '<button class="btn" style="margin:18px 0 24px" data-do="go"' + (D.busy ? ' disabled' : '') + '>' + (D.busy ? D.step : 'Dress me') + '</button>' + (D.busy ? '<button class="link" style="margin:-12px 0 16px" data-do="halt">Stop</button>' : '') + '</section><div id="res">' + vRes() + '</div></div>';
   return h;
 }
 function vRes() {
@@ -472,7 +478,7 @@ function history_(id) {
 }
 
 /* ---------- weather (Open-Meteo gets only your city) ---------- */
-function getJson(url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error('The weather service did not answer. Try again in a minute.'); return r.json(); }, function () { throw new Error('The weather service could not be reached.'); }); }
+function getJson(url) { return timed(url, {}, 8).then(function (r) { if (r.status !== 200) throw new Error('The weather service did not answer. Try again in a minute.'); return JSON.parse(r.text); }, function () { throw new Error('The weather service could not be reached.'); }); }
 var STATES = { va: 'virginia', md: 'maryland', dc: 'district of columbia', pa: 'pennsylvania', ny: 'new york', nj: 'new jersey', nc: 'north carolina', sc: 'south carolina', fl: 'florida', ga: 'georgia', ca: 'california', tx: 'texas', de: 'delaware', wv: 'west virginia' };
 function findCity(t) {
   var a = t.split(','), reg = (a[1] || '').trim().toLowerCase().replace(/\./g, ''), want = STATES[reg] || reg;
@@ -493,13 +499,13 @@ function forecast(date) {
 /* ---------- Google AI (only with your key) ---------- */
 /* If Google retires one of these models, change its name here. */
 var TEXT_MODEL = 'gemini-3.8-flash', IMAGE_MODEL = 'gemini-nano-banana-3', OLDER_MODEL = 'gemini-nano-banana-2.1', KEY = '';
-function google_(body, key) {
+function google_(body, key, sec) {
   body.store = false; /* tells Google not to keep the request */
   return (key ? Promise.resolve(key) : KEY ? Promise.resolve(KEY) : run('getKey').then(function (k) { KEY = k; return k; })).then(function (k) {
-    return fetch('https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k }, body: JSON.stringify(body) })
-      .catch(function () { throw new Error('Google AI could not be reached.'); });
+    return timed('https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k }, body: JSON.stringify(body) }, sec || 60)
+      .catch(function (e) { throw new Error(e.message === 'SLOW' ? 'Google AI took too long to answer.' : 'Google AI could not be reached.'); });
   }).then(function (r) {
-    return r.json().catch(function () { return {}; }).then(function (j) {
+    return Promise.resolve().then(function () { return JSON.parse(r.text); }).catch(function () { return {}; }).then(function (j) {
       var m = (j.error && j.error.message) || (j.errors && j.errors[0] && j.errors[0].message) || '';
       if (r.status === 401 || r.status === 403 || /api key/i.test(m)) throw new Error('Google did not accept the AI key. Check it under Me.');
       if (r.status === 429) throw new Error('Google AI refused: the limit is reached or billing is off for this key.');
@@ -520,8 +526,8 @@ function blocks(j, kind) {
 function txt(t) { return { type: 'text', text: t }; }
 function img(b) { return { type: 'image', mime_type: 'image/jpeg', data: b }; }
 function shape(p) { return { type: 'object', properties: p, required: Object.keys(p), additionalProperties: false }; }
-function askAI(text, schema, photo) {
-  return google_({ model: TEXT_MODEL, input: (photo ? [img(photo)] : []).concat(txt(text)), response_format: { type: 'text', mime_type: 'application/json', schema: schema } }).then(function (j) {
+function askAI(text, schema, photo, sec) {
+  return google_({ generation_config: { thinking_level: 'low' }, model: TEXT_MODEL, input: (photo ? [img(photo)] : []).concat(txt(text)), response_format: { type: 'text', mime_type: 'application/json', schema: schema } }, null, sec).then(function (j) {
     try { return JSON.parse(blocks(j, 'text').map(function (b) { return b.text; }).join('')); } catch (e) { throw new Error('Google AI sent back an answer the app could not read.'); }
   });
 }
@@ -557,7 +563,7 @@ function faceBox() {
     '<label class="btn quiet small filebtn">Take a photo<input type="file" data-face accept="image/*" capture="user"></label><label class="btn quiet small filebtn" style="margin-top:8px">' + 'Choose a photo<input type="file" data-face accept="image/*"></label></div></div>';
 }
 function picture(input) {
-  function ask(m) { return google_({ model: m, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '2K' } }); }
+  function ask(m) { return google_({ model: m, input: input, response_format: { type: 'image', aspect_ratio: '3:4', image_size: '2K' } }, null, 180); }
   return ask(IMAGE_MODEL).catch(function (e) { if (e.gone) return ask(OLDER_MODEL); throw e; }); /* only if Google does not offer the newer model to this key: nothing was charged */
 }
 function makeLook(ids, again) {
@@ -891,18 +897,20 @@ function ask(fresh) {
   var e = events().filter(function (x) { return x.id === D.event; })[0];
   if (!e) return toast('Pick an event first');
   if (!D.date) return toast('Pick a date first');
-  if (fresh) D.shown = [];
-  D.busy = true; draw();
-  var date = D.date;
-  var req = { event: e.base || e.id, date: date, details: e.base ? 'The event is ' + e.name + '. ' + D.details : D.details, shown: D.shown.slice() };
-  forecast(date).then(function (w) { req.weather = w; req.ask = stylist(); return run('suggest', req); }).then(function (r) {
+  if (fresh) { D.shown = []; D.seen = {}; }
+  var turn = D.turn = (D.turn || 0) + 1, date = D.date; /* after Stop, a late answer is ignored */
+  function mine_(f) { return function (x) { if (turn === D.turn) return f(x); throw new Error('STOPPED'); }; }
+  function step(t) { D.step = t; var b = document.querySelector('[data-do=go]'); if (b && D.busy) b.textContent = t; }
+  D.busy = true; D.step = 'Checking the weather'; draw();
+  var req = { event: e.base || e.id, date: date, details: e.base ? 'The event is ' + e.name + '. ' + D.details : D.details, shown: D.shown.slice(), seen: Object.keys(D.seen || {}) };
+  forecast(date).then(mine_(function (w) { step('Going through your closet'); req.weather = w; req.ask = stylist(); return run('suggest', req); })).then(mine_(function (r) {
     if (!r.ask) return r;
-    req.ask = false; req.order = r.ask.order;
-    return askAI(r.ask.system + '\n\n' + r.ask.text, r.ask.schema).then(function (a) { req.ai = a; }, function (x) { req.aiError = msg(x); }).then(function () { return run('suggest', req); });
-  }).then(function (r) {
-    D.busy = false; addWatches(r.outfits); D.res = r; D.rdate = date; D.rname = e.name; D.rdetails = D.details; r.outfits.forEach(function (o) { D.shown.push(o.key); });
+    req.ask = false; req.order = r.ask.order; step('AI stylist is choosing');
+    return askAI(r.ask.system + '\n\n' + r.ask.text, r.ask.schema, null, 45).then(function (a) { req.ai = a; }, function (x) { req.aiError = msg(x); }).then(mine_(function () { step('Putting the looks together'); return run('suggest', req); }));
+  })).then(mine_(function (r) {
+    D.busy = false; addWatches(r.outfits); D.res = r; D.rdate = date; D.rname = e.name; D.rdetails = D.details; D.seen = D.seen || {}; r.outfits.forEach(function (o) { D.shown.push(o.key); o.ids.forEach(function (id) { D.seen[id] = 1; }); });
     if (tab === 'dress') { draw(); $('res').scrollIntoView({ block: 'start' }); }
-  }, function (x) { D.busy = false; if (tab === 'dress') draw(); toast(msg(x)); });
+  })).catch(function (x) { if (turn !== D.turn) return; D.busy = false; if (tab === 'dress') draw(); toast(msg(x)); });
 }
 function redo() { if (tab === 'dress' && $('res')) $('res').innerHTML = vRes(); }
 function dressMe(i, again) {
@@ -1050,6 +1058,7 @@ var ACT = {
   },
   closeup: function (b) { var p = item(b.dataset.v); if (p) bigView(p, b.dataset.w ? '<button data-do="wornsee" data-v="' + b.dataset.w + '">Back to the outfit</button>' : ''); },
   wornsee: function (b) { wornSee(b.dataset.v); }, wornmake: function (b) { wornMake(b.dataset.v, !!b.dataset.again); }, tome: function () { shut(); tab = 'me'; draw(); scrollTo(0, 0); },
+  halt: function () { D.turn++; D.busy = false; draw(); },
   unwear: function (b) {
     if (!sure(b, 'Tap again to remove it')) return; b.disabled = true;
     run('removeWear', b.dataset.v).then(function () { S.wears = S.wears.filter(function (w) { return w.id !== b.dataset.v; }); draw(); toast('Removed. That outfit is free again'); }, function (e) { b.disabled = false; toast(msg(e)); });
