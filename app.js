@@ -278,6 +278,7 @@ function vCloset() {
   if (up) h += '<div class="panel"><p id="upt">' + up.verb + ' ' + Math.min(up.total, up.done + 1) + ' of ' + up.total + '. Keep the app open.</p><progress max="' + up.total + '" value="' + up.done + '"></progress></div>';
   if (n) h += '<div class="row addmore">' + adders() + '</div></div>';
   else h += '<div class="drop"><div class="rail">' + ic('top') + ic('layer') + ic('bottom') + ic('shoes') + '</div><b>Photograph your clothes</b><div class="soft">Take one photo after another, in any order. One piece per photo. ' + (k ? 'The app sorts them for you.' : 'Then tap what each one is.') + '</div><div class="two">' + adders() + '</div></div>';
+  if (drafts.length) h += '<div class="note"><b>' + drafts.length + (drafts.length === 1 ? ' photo is' : ' photos are') + ' not added yet.</b> Choose which ones go in your closet.<button class="btn small" style="margin-top:12px" data-do="review">Look at ' + (drafts.length === 1 ? 'it' : 'them') + '</button></div>';
   if (!up && failed.length) h += '<div class="note bad">' + failed.length + ' photo' + (failed.length > 1 ? 's' : '') + ' did not save. ' + esc(failWhy) + '<br><button class="link" data-do="retry">Try ' + (failed.length > 1 ? 'them' : 'it') + ' again</button> &nbsp; <button class="link" data-do="forget">Forget ' + (failed.length > 1 ? 'them' : 'it') + '</button></div>';
   var torn = S.items.filter(function (i) { return bad[i.id]; });
   if (!up && torn.length) h += '<div class="note"><b>' + torn.length + (torn.length === 1 ? ' photo' : ' photos') + ' did not save completely.</b> The app repairs what it can. The rest need a new photo.<button class="btn small" style="margin-top:12px" data-do="heal">Repair photos</button></div>';
@@ -760,7 +761,7 @@ function enqueue(list, save) {
   if (!list.length) return;
   if (!up) { up = { total: 0, done: 0, verb: 'Adding' }; tally = { ok: 0, warn: '', fixed: 0 }; }
   up.total += list.length;
-  list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false, old: x.old }); }); line.push(x); });
+  list.forEach(function (x) { if (save) store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: false, old: x.old, go: true }); }); line.push(x); });
   refresh(); pump();
 }
 function refresh() { if (S && tab === 'closet' && !$('dlg').open && !shot) draw(); }
@@ -779,7 +780,7 @@ function upload(x) {
   return shrink(x.f).catch(function (e) { x.dead = !!e.dead; throw e; }).then(function (p) {
     p.id = x.id; p.again = x.again && !o; if (o) p.tags = o.tags;
     return (S.settings.hasKey && (!o || o.retag) ? tagPhoto(p.photo).then(function (t) { p.tags = t; }, function (e) { tally.warn = msg(e); }) : Promise.resolve()).then(function () {
-      x.again = true; return store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: true, old: o }); });
+      x.again = true; return store('readwrite', function (s) { return s.put({ id: x.id, f: x.f, again: true, old: o, go: true }); });
     }).then(function () {
       /* a replacement keeps the same id, so what you wore stays linked to it. The new photo is safe on this device before the old one goes. */
       return o ? run('deleteItem', x.id).catch(function (e) { if (!/no longer there/.test(e.message)) throw e; }) : null;
@@ -792,7 +793,38 @@ function upload(x) {
     });
   }).catch(function (e) { failed.push(x); failWhy = msg(e); if (x.dead) return store('readwrite', function (s) { return s.delete(x.id); }); });
 }
-function resume() { store('readonly', function (s) { return s.getAll(); }).then(function (l) { if (l && l.length) enqueue(l, false); }); }
+/* after a restart: what you asked to add goes on by itself, camera photos you have not looked at yet wait for you */
+function resume() {
+  store('readonly', function (s) { return s.getAll(); }).then(function (l) {
+    l = l || []; var go = l.filter(function (x) { return x.go || x.again || x.old; }), have = {}; drafts.forEach(function (d) { have[d.id] = 1; });
+    drafts = l.filter(function (x) { return go.indexOf(x) < 0 && !have[x.id]; }).concat(drafts); enqueue(go, false); if (drafts.length) { refresh(); toast(drafts.length + (drafts.length === 1 ? ' photo is' : ' photos are') + ' waiting for you under Closet'); }
+  });
+}
+
+/* ---------- camera photos wait here until you add them ---------- */
+var drafts = []; /* {id, f: photo, t: small picture, off: left out} */
+function dropDrafts(l) { drafts = drafts.filter(function (d) { return l.indexOf(d) < 0; }); l.forEach(function (d) { store('readwrite', function (s) { return s.delete(d.id); }); }); }
+function reviewSheet() {
+  var on = drafts.filter(function (d) { return !d.off; }).length, off = drafts.length - on;
+  if (!drafts.length) { shut(); return refresh(); }
+  open_(head(drafts.length === 1 ? 'Add this photo?' : 'Which photos do you want to add?') + '<div class="revbar"><button class="btn" data-do="adddrafts"' + (on ? '' : ' disabled') + '>' + (on ? 'Add ' + on + (on === 1 ? ' photo' : ' photos') + ' to my closet' : 'No photos chosen') + '</button></div>' +
+    '<p class="soft">Tap a photo to leave it out. Nothing is added until you tap Add.</p><div class="grid">' + drafts.map(function (d, i) {
+      return '<button class="pc rev" data-do="pickdraft" data-v="' + d.id + '" aria-pressed="' + !d.off + '" aria-label="Photo ' + (i + 1) + '"><i class="ph"><img alt=""' + (d.t ? ' src="' + d.t + '"' : '') + '></i></button>'; }).join('') + '</div>' +
+    '<button class="link" data-do="camera">Take more</button>' + (off ? ' &nbsp; <button class="link" data-do="deldrafts">Delete the ' + off + ' left out</button>' : '') + ' &nbsp; <button class="link" data-do="close">Decide later</button>', 'wide');
+  smallOnes();
+}
+/* small pictures are made one at a time, so many big photos do not fill the phone's memory */
+var shrinking = false;
+function smallOnes() {
+  var d = drafts.filter(function (x) { return !x.t && !x.bad; })[0]; if (!d || shrinking) return; shrinking = true;
+  var u = URL.createObjectURL(d.f), im = new Image();
+  function next() { URL.revokeObjectURL(u); shrinking = false; smallOnes(); }
+  im.onload = function () {
+    var k = 320 / Math.max(im.naturalWidth, im.naturalHeight), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    d.t = c.toDataURL('image/jpeg', .8); var b = document.querySelector('.rev[data-v="' + d.id + '"] img'); if (b) b.src = d.t; next();
+  };
+  im.onerror = function () { d.bad = 1; next(); }; im.src = u;
+}
 addEventListener('beforeunload', function (e) { if (up || shot) e.preventDefault(); });
 
 /* ---------- camera: one tap, one photo, as many as you like ---------- */
@@ -857,8 +889,9 @@ function useLens(id) {
     if (r[1]) keep(LENS, id); else { c.lenses = c.lenses.filter(function (x) { return x.deviceId !== id; }); lensButton(); toast('That lens is not available here'); }
   }, function () { if (shot === c) { camDone(); toast('The camera stopped. Open it again'); } });
 }
-/* the newest photo waits until the next tap, so Remove can still take it back */
-function commit() { if (shot && shot.hold) { var h = shot.hold; shot.hold = null; if (h.url) URL.revokeObjectURL(h.url); addFiles([h.f]); } }
+/* every photo is kept on this device at once, but not added. Remove takes back the newest one. */
+function draft(b) { var d = { id: newId(), f: b }; drafts.push(d); store('readwrite', function (s) { return s.put({ id: d.id, f: b }); }); return d; }
+function commit() { if (shot && shot.hold) { URL.revokeObjectURL(shot.hold.url); shot.hold = null; } }
 function snap() {
   var c = shot, v = c.v; if (!v.videoWidth || c.wait) return;
   c.wait = true;
@@ -866,8 +899,8 @@ function snap() {
   cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
   var fl = c.el.querySelector('.flash'); fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on'); if (navigator.vibrate) navigator.vibrate(25);
   cv.toBlob(function (b) {
-    c.wait = false; if (!b) return; if (c.one) { if (shot === c) camDone(); return replace(c.one, b); } if (shot !== c) return addFiles([b]);
-    commit(); c.n++; c.hold = { f: b, url: URL.createObjectURL(b) }; count();
+    c.wait = false; if (!b) return; if (c.one) { if (shot === c) camDone(); return replace(c.one, b); } var d = draft(b); if (shot !== c) return refresh();
+    commit(); c.n++; c.hold = { d: d, url: URL.createObjectURL(b) }; count();
   }, 'image/jpeg', .88);
 }
 function count() {
@@ -877,7 +910,7 @@ function count() {
 function camDone() {
   if (!shot) return; commit(); var c = shot; shot = null;
   c.st.getTracks().forEach(function (t) { t.stop(); }); if (c.awake) c.awake.release().catch(function () {}); c.el.remove();
-  if (S) { tab = 'closet'; draw(); }
+  if (S) { tab = 'closet'; draw(); if (!c.one && c.n && drafts.length) reviewSheet(); }
 }
 document.addEventListener('visibilitychange', function () { if (document.hidden) camDone(); });
 
@@ -992,7 +1025,7 @@ var ACT = {
     (here ? Promise.resolve() : redeem()).then(function () { return putBackup(k); }).then(function () { if (location.hash) history.replaceState(null, '', location.pathname); keepSafe(); here = true; keep(HOME, 'device'); keep(MINE, JSON.stringify(k.events)); keep(SAVED, k.date ? k.date + '|' + k.count : ''); keep(FINE, ''); thumbs = {}; full = {}; wornPic = {}; FACE = null; bad = {}; seen = {}; D.res = null; D.shown = []; opened = null; shut(); start(); toast('Your closet is back'); },
       function (e) { b.disabled = false; b.textContent = 'Try again'; toast(msg(e)); shut(); });
   },
-  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; FACE = null; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
+  wipe: function (b) { if (up) return toast('Wait until the photos are added'); if (!sure(b, 'Tap again to delete your whole closet')) return; store('readwrite', function (s) { return s.clear(); }); failed = []; drafts = []; wipeCloset().then(function () { [HOME, SAVED, MINE, HIDDEN, FINE, STYLIST, AISTEP].forEach(function (k) { keep(k, ''); }); here = false; KEY = ''; thumbs = {}; full = {}; wornPic = {}; FACE = null; D.res = null; D.event = ''; lock(''); toast('Everything is deleted'); }, function (e) { toast(msg(e)); }); },
   sorthand: function () { later = {}; sortSheet(); }, sortas: sortAs, sortskip: function (b) { later[b.dataset.v] = 1; sortSheet(); },
   sortdel: function (b) { if (!sure(b, 'Tap again to delete')) return; b.disabled = true; run('deleteItem', b.dataset.v).then(function () { S.items = S.items.filter(function (x) { return x.id !== b.dataset.v; }); stale = true; sortSheet(); }, function (e) { shut(); toast(msg(e)); }); },
   leave: function (b) { if (sure(b, 'Tap again to disconnect')) { code = ''; KEY = ''; FACE = null; thumbs = {}; keep(CODE, ''); D.res = null; lock(''); } },
@@ -1040,10 +1073,13 @@ var ACT = {
   filter: function (b) { filter = b.dataset.v; var x = document.querySelector('.chips').scrollLeft; draw(); document.querySelector('.chips').scrollLeft = x; },
   retry: function () { var l = failed; failed = []; failWhy = ''; enqueue(l, false); },
   forget: function () { failed.forEach(function (x) { store('readwrite', function (s) { return s.delete(x.id); }); }); failed = []; draw(); },
-  camera: function () { camera(''); }, retake: function (b) { shut(); camera(b.dataset.v); }, snap: snap, camdone: camDone,
+  camera: function () { shut(); camera(''); }, review: reviewSheet,
+  pickdraft: function (b) { var d = drafts.filter(function (x) { return x.id === b.dataset.v; })[0], y = $('dlg').scrollTop; if (d) { d.off = !d.off; reviewSheet(); $('dlg').scrollTop = y; } },
+  adddrafts: function () { var l = drafts.filter(function (d) { return !d.off; }); drafts = drafts.filter(function (d) { return d.off; }); shut(); tab = 'closet'; enqueue(l.map(function (d) { return { id: d.id, f: d.f, again: false }; }), true); },
+  deldrafts: function (b) { if (!sure(b, 'Tap again to delete them')) return; dropDrafts(drafts.filter(function (d) { return d.off; })); reviewSheet(); }, retake: function (b) { shut(); camera(b.dataset.v); }, snap: snap, camdone: camDone,
   zoomout: function () { zoomTo(shot.zoom.now / 1.25); }, zoomin: function () { zoomTo(shot.zoom.now * 1.25); },
   lens: function () { var l = shot.lenses.map(function (x) { return x.deviceId; }); useLens(l[(l.indexOf(lensNow()) + 1) % l.length]); },
-  camundo: function () { URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
+  camundo: function () { dropDrafts([shot.hold.d]); URL.revokeObjectURL(shot.hold.url); shot.hold = null; shot.n--; count(); },
   sortall: sortAll, heal: heal,
   fine: function (b) { delete bad[b.dataset.v]; keep(FINE, kept(FINE).split(',').filter(Boolean).concat(b.dataset.v).join(',')); shut(); draw(); },
   edit: function (b) { editSheet(b.dataset.v); },
